@@ -1,4 +1,9 @@
-# Model card — Token Launch Radar v3
+# Model card — Token Launch Radar v4
+
+> v4 ships the v3 model unchanged. Every v4 candidate lost both
+> held-out tests; the numbers below are therefore the v3 numbers, and
+> the v4 rows in the term table are all DROP. See `docs/VALIDATION.md`
+> for the full v4 candidate tables and the mock-judge.
 
 ## What the model is
 
@@ -27,6 +32,14 @@ expected   = implied × launch_odds
 | Raw category intercepts | Unshrunk mean residual, categories with ≥10 comps | **Dropped** — no held-out gain (v2 record) |
 | Noise control (placebo) | Deterministic random multiplier per slug | Fails (×3.35 vs ×3.21 curve-only), as a placebo must |
 | Label permutation (placebo) | FDV labels rotated 37 places, curve refit | Fails (×3.52), as a placebo must |
+| Quadratic curve (v4) | Adds (log10 TVL)² to the curve | **Dropped** — ×3.73/×2.23, loses fold badly |
+| Piecewise curve (v4) | Second slope above median TVL | **Dropped** — ×3.43/×2.33, loses both |
+| Chain-concentration terms (v4) | log10(chain count) / 1/chain count | **Dropped** — ×3.27/×2.20 and ×3.32/×2.10, lose fold |
+| Growth exponents 1 / 1.5 / 2.5 / 3 (v4) | (1+w)^exp instead of the square | **Dropped** — best case a fold tie with a time loss; exponent 2 is optimal |
+| Pooled category × first-chain offsets, k=5/10/20 (v4) | Offsets per category × first chain, shrunk by n/(n+k) | **Dropped** — best ×2.97/×2.23, loses fold |
+| Three-model ensemble (v4) | Global + pooled k=10 + piecewise, fixed equal thirds | **Dropped** — ×3.07/×2.14, loses fold |
+| Comps ablations (v4) | Loosen each cleaning rule one at a time | **Dropped** — no-badcat ×3.02/×2.72, no-ratio ×3.77/×1.84; the ratio window is doing real work |
+| Odds: chain effects (v4) | Single- vs multi-chain / Ethereum-first-chain on age-band odds | **Dropped** — each wins one test and loses the other (split) |
 
 ## Comps (the 90)
 
@@ -76,7 +89,8 @@ date is predicted.
 ## Lanes
 
 Every one of the 758 protocols sits in exactly one lane, by rules in
-code (`isExchange`, `isSetAside`, `hasToken` in `lib/radar.ts`):
+code (`isExchange`, `isSetAside`, `hasToken` in `lib/lanes.ts` and
+`lib/snapshot.ts`):
 
 | Lane | Count | Rule |
 |------|-------|------|
@@ -84,6 +98,17 @@ code (`isExchange`, `isSetAside`, `hasToken` in `lib/radar.ts`):
 | Token-adjacent — no launch of its own | 348 | Version, bridge, staking or wrapped product of a traded token, or a listing of such a symbol |
 | Exchange — not a launch candidate | 54 | CEX category or an exchange name |
 | Already has a token | 158 | Token already trades |
+
+## Labels, graph, flows, signals (v4 — derived, not modelled)
+
+- **Labels:** nine rules on snapshot fields (see `docs/ENTITIES.md`);
+  they never change a rank or a verdict.
+- **Graph:** 198 nodes, 699 edges to top-4 neighbours by shared chains
+  then TVL; radial by category, deterministic (see `docs/GRAPH.md`).
+- **Flows:** lane → chain TVL links, with the equal-split-across-chains
+  assumption stated on the page.
+- **Signals:** 20 outliers (12 growth, 8 TVL) by per-category z-score
+  and p95 rules. No signal is called "smart money".
 
 ## What the model does not do
 

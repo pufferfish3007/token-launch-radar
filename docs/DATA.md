@@ -1,4 +1,4 @@
-# Data dictionary — Token Launch Radar v3
+# Data dictionary — Token Launch Radar v4
 
 ## The snapshot
 
@@ -16,9 +16,9 @@ rule kept.
 | `slug` | string | DefiLlama slug, unique | Identity, sorting tie-break, noise-control hash |
 | `name` | string | Display name | Display; versioned-name and exchange-name rules |
 | `category` | string \| null | DefiLlama category (null when none) | Set-aside rule, pooled-offset candidates, risk score, display filter |
-| `chains` | string[] | Chains the protocol runs on | Gas per action (first chain), risk score (count), display |
-| `tvl_usd` | number | Total value locked, whole dollars | The curve's input; board and lane sorting |
-| `change_7d` | number \| null | TVL change over 7 days, in percent (null when unreported) | Growth term; risk score |
+| `chains` | string[] | Chains the protocol runs on | Gas per action (first chain), risk score (count), graph edges, TVL flows, display |
+| `tvl_usd` | number | Total value locked, whole dollars | The curve's input; board and lane sorting; graph node size; flow weights |
+| `change_7d` | number \| null | TVL change over 7 days, in percent (null when unreported) | Growth term; risk score; growth-outlier signals |
 | `mcap_usd` | number \| null | Token market cap (null when no token recorded) | Comp fitting (y); live-token tab; lane split |
 | `listed_at` | string \| null | UTC day DefiLlama began tracking it (null when unknown) | Age, seasoning, time-split tests, odds bands |
 | `gecko_id` | string \| null | CoinGecko id (null when no token recorded) | Token detection; comp cleaning |
@@ -45,6 +45,22 @@ its DefiLlama record does not carry.
 | `risk_score`, `risk_label` | Heuristic 0–9 (see `docs/MODEL.md`) |
 | `verdict` | FARM / THIN / SKIP from net and net/hour |
 | `farm_steps` | 11 concrete steps with minutes and gas per step |
+| `labels` | Derived labels per board row (see `docs/ENTITIES.md`) |
+| `gas_actions`, `hold_days`, `hours_total` | Farm plan shape: actions, hold days, active hours |
+| `capital_usd`, `gas_usd` | Position capital ($500) and gas per action for the row's first chain |
+
+## Derived aggregates (computed at run time, in `data.js`)
+
+| Field | Meaning |
+|-------|---------|
+| `labels` | The 9 label definitions with rules and row counts |
+| `graph` | 198 nodes (x, y, radius, verdict, category) and 699 edges (top-4 neighbours) |
+| `flows` | 4 lanes, top-8 chains, 32 lane → chain links (TVL split equally across chains) |
+| `signals` | 20 outlier signals (12 growth, 8 TVL) with kind, detail and strength |
+| `chains` | Top 20 chains: protocol/board counts, TVL, median odds, top FARM slugs |
+| `categories` | All 53 categories: protocol/board counts, TVL, median odds, comp count, top FARM slugs |
+| `gas_sensitivity` | FARM/THIN/SKIP at gas ×0.5, ×1, ×1.5 (see `docs/VALIDATION.md` §5.8) |
+| `v4_candidates`, `comps_tests` | Every v4 candidate and comps ablation with its two held-out numbers and decision |
 
 ## What the snapshot does not contain
 

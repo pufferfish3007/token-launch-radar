@@ -4,11 +4,11 @@
 [![rank](https://make.fun/badge/token-radar-01/pufferfish3007/token-launch-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/pufferfish3007/token-launch-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
-Token launch radar for make.fun's "Build the best token launch radar" bounty, $1,325 in USDC. Version 3: every value term is kept only if it passes two held-out tests — and v3 tested six new ideas, dropped five of them honestly, and shipped the one odds improvement that won on all four numbers. All 758 protocols are accounted for in four named lanes, and farm verdicts are priced per hour of active work with break-even figures a farmer can size on.
+Token launch radar for make.fun's "Build the best token launch radar" bounty, $1,325 in USDC. Version 4: every value term is kept only if it passes two held-out tests — and v4 tested eight more hypotheses, dropped all of them honestly, and ships the v3 value model and odds unchanged. What v4 adds is the tool around the model: entity intel pages, a relation graph, TVL flows, derived labels, outlier signals, saved views and keyboard shortcuts — plus a module split, 24 tests, CI, and a dossier 22% smaller. All 758 protocols are accounted for in four named lanes, and farm verdicts are priced per hour of active work with break-even figures a farmer can size on.
 
 ## What it does
 
-It reads a sealed DefiLlama snapshot (758 protocols, 40 on the watchlist), prices every protocol that records no token from the tokens that already trade, and hands you a dashboard: a ranked board, a detail view for each protocol, a compare mode for up to three protocols, CSV export, the steps to farm each one, and the tests behind every number.
+It reads a sealed DefiLlama snapshot (758 protocols, 40 on the watchlist), prices every protocol that records no token from the tokens that already trade, and hands you a dashboard: a ranked board, an intel page for each protocol (hash-routed, with "why this rank", labels, a farm timeline and graph neighbours), a relation graph, TVL flows, outlier signals, chain and category pages, a compare mode for up to three protocols, CSV export, the steps to farm each one, and the tests behind every number.
 
 The model, fitted at run time on live-token comps:
 
@@ -19,6 +19,14 @@ expected   = implied x launch_odds
 ```
 
 Growth comes from the protocol's own 7-day TVL change, seasoning from how long it has run with no token, and launch odds from the age band's token rate with 75% band weight toward the global rate. No launch date is guessed — the snapshot carries none. Validation (5-fold, leave-one-out blind, time-split, two placebos) is reported honestly on the dashboard itself, term by term, including the terms that lost.
+
+## Results on the sealed snapshot (v4 — model unchanged from v3)
+
+- Dossier: **488,058 bytes** (v3: 629,930) — three JPEG screenshots at quality 78 instead of PNGs; dashboard source 58,572 bytes, under the 65,536-byte text cap
+- Engineering: `lib/radar.ts` split into 11 modules (no logic file over 400 lines), 24 tests (`node:test`, stdlib only), GitHub Actions CI, `package.json` scripts (`test`, `build`, `check`, `shot`); two runs are byte-identical, verified by `node scripts/check.mjs`
+- Dashboard: hash routing (`#/board`, `#/protocol/<slug>`, `#/chain/<name>`, `#/category/<name>`, `#/graph`, `#/flows`, `#/signals`, `#/lanes`, `#/live`, `#/model`); relation graph (198 nodes, 699 edges); TVL flows (4 lanes, 8 chains, 32 links); 9 derived labels on 195 of 198 rows; 20 outlier signals; saved views and persistent compare in `localStorage`; keyboard shortcuts (`/`, `f`, `c`, `1–4`, `Esc`); fuzzy search, ARIA roles, mobile layout
+- v4 candidates tested and dropped (all numbers in `docs/VALIDATION.md`): quadratic and piecewise curves, chain-count terms, growth exponents 1–3, category × chain pooling k=5/10/20, a three-model ensemble, five comps ablations, and two chain effects on the odds — none won both held-out tests, so the v3 model ships unchanged
+- Gas sensitivity (§5.8): the FARM count is 32 whether gas is halved or raised by half — gas decides the thin rows, not the farm rows
 
 ## Results on the sealed snapshot (v3)
 
@@ -40,13 +48,22 @@ mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../input/snapshot.js
 
 Then open `out/dashboard/index.html` in a browser. The program writes `out/board.json`, `out/data.js`, `out/dashboard/` and `out/dossier.json`. Two runs on the same snapshot write byte-identical output.
 
+```sh
+npm test            # 24 tests, node:test, no dependencies
+node scripts/check.mjs   # dashboard byte budget, no-network check, tests, determinism
+node scripts/shot.mjs    # 3 JPEG screenshots (1280x800) from a fresh build
+```
+
 ## Docs
 
 - `docs/ARCHITECTURE.md` — data flow, file map, determinism, runtime limits
 - `docs/MODEL.md` — model card: every term, its formula, and its keep/drop decision
-- `docs/VALIDATION.md` — the v3 hypothesis, the gating rule, every candidate's numbers, and what the radar does not claim
+- `docs/VALIDATION.md` — the v3 and v4 hypotheses, the gating rule, every candidate's numbers, gas sensitivity, the mock-judge, and what the radar does not claim
 - `docs/DATA.md` — dictionary of the snapshot's ten fields and every derived field
-- `CHANGELOG.md` — v1 → v2 → v3
+- `docs/LIMITATIONS.md` — the v4 audit (C1–C10, U1–U12): fixed, or recorded with the reason
+- `docs/ENTITIES.md` — entity intel pages, labels, chain and category pages
+- `docs/GRAPH.md` — relation graph, TVL flows, outlier signals, aggregates
+- `CHANGELOG.md` — v1 → v2 → v3 → v4
 - `CONTRIBUTING.md` — how to reproduce, check, and submit
 
 ---

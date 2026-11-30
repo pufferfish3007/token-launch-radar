@@ -1,4 +1,4 @@
-/* Token Launch Radar v3 — pro-terminal dark theme. Static, no network. */
+/* Token Launch Radar v4 — pro-terminal dark theme. Static, no network. */
 * { box-sizing: border-box; }
 body { margin: 0; background: #0a0d10; color: #d5dde3; font: 14px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; }
 #app { max-width: 1180px; margin: 0 auto; padding: 16px 20px 40px; }
@@ -60,5 +60,28 @@ table.board td.num, table.board th.num { text-align: right; }
 .cmp th:first-child { color: #8b98a1; font-size: 12px; text-transform: uppercase; }
 footer { margin-top: 28px; padding-top: 12px; border-top: 1px solid #232a31; color: #7d8b95; font-size: 12px; }
 svg.chart { display: block; margin: 8px 0; background: #0d1114; border: 1px solid #232a31; }
+svg.graph { display: block; margin: 8px 0; background: #0d1114; border: 1px solid #232a31; max-width: 100%; height: auto; }
+svg.graph circle { cursor: pointer; }
+svg.graph a:focus circle { stroke: #4cc2ff; stroke-width: 2; }
 input[type="checkbox"].cmpbox { width: 16px; height: 16px; accent-color: #3ddc84; cursor: pointer; }
+.chip { display: inline-block; background: #1c2530; border: 1px solid #2a333c; color: #a9c6b3; border-radius: 3px; padding: 0 6px; font-size: 11px; font-weight: 600; margin: 1px 2px 1px 0; white-space: nowrap; }
+.tscroll { overflow-x: auto; }
+.controls.views { border-top: 0; }
+.timeline { margin: 6px 0; padding-left: 22px; }
+.timeline li { margin: 4px 0; }
+.timeline li b { color: #fff; font-variant-numeric: tabular-nums; }
+.tabs a { background: #141920; color: #c6d0d8; border: 1px solid #2a333c; border-bottom: 0; padding: 8px 16px; font-size: 14px; cursor: pointer; border-radius: 6px 6px 0 0; text-decoration: none; display: inline-block; }
+.tabs a.on { background: #1c2530; color: #fff; border-color: #3d4a56; font-weight: 600; }
 @media (max-width: 700px) { .stats { gap: 12px; } h1 { font-size: 22px; } }
+@media (max-width: 430px) {
+  #app { padding: 12px 12px 32px; }
+  body { font-size: 13px; }
+  .hero { flex-direction: column; gap: 8px; }
+  .stats { gap: 14px; }
+  .controls { flex-direction: column; align-items: stretch; }
+  .controls input[type="search"] { flex-basis: auto; }
+  .tabs { gap: 2px; }
+  .tabs a { padding: 7px 10px; font-size: 13px; }
+  table.board th, table.board td { padding: 6px 6px; }
+  .break { gap: 6px 18px; }
+}

@@ -1,19 +1,24 @@
-// Token Launch Radar v3 — entry program for make.fun token-radar-01.
+// Token Launch Radar v4 — entry program for make.fun token-radar-01.
 // Node 22, standard library only. Reads the sealed snapshot, scores every
 // pre-token protocol with lib/radar.ts, and writes a complete /output:
 // board.json, data.js (the dashboard's data), dashboard/, screenshots/
 // and dossier.json via vendor/makefun-board.ts.
 //
-// v3: every value term is kept only if it passes two held-out tests
-// (5-fold and older-to-newer time split). New in v3: partial pooling of
-// category offsets, an ensemble of the global and pooled models,
-// winsorized growth, hazard-shaped seasoning, launch odds judged on
-// Brier score AND log-loss, a second placebo (label permutation), four
-// named lanes for all 758 protocols, per-chain farm economics with
-// break-even share and break-even implied value, and a snapshot-only
-// risk score. Any candidate that loses either held-out test is dropped
-// and the loss is recorded in docs/VALIDATION.md — the shipped model is
-// whatever the tests chose, not whatever looked cleverest.
+// v4: every value term is kept only if it passes two held-out tests
+// (5-fold and older-to-newer time split) — the same gate as v3, now
+// applied to eight more hypotheses (§5 of the v4 megaprompt: quadratic
+// and piecewise curves, a chain-concentration term, fitted growth
+// exponents, category x chain pooling, a three-model ensemble, comps
+// ablations, and chain effects on the odds). New in v4: the model is
+// split into modules (lib/snapshot, comps, fit, odds, lanes, farm,
+// validate, board, report, radar), a node:test suite, CI, an
+// entity-intel dashboard (hash routes, relation graph, TVL flows,
+// derived labels, outlier signals, chain and category pages, saved
+// views, keyboard shortcuts), and gas sensitivity alongside the farm
+// threshold sensitivity. Any candidate that loses either held-out
+// test is dropped and the loss is recorded in docs/VALIDATION.md —
+// the shipped model is whatever the tests chose, not whatever looked
+// cleverest.
 //
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input <snapshot.json>
 // The grader runs it as `node main.ts` with /input/snapshot.json and /output.
@@ -62,6 +67,12 @@ const data = {
   live: radar.live,
   lanes: radar.lanes,
   lane_rows: radar.lane_rows,
+  labels: radar.labels,
+  graph: radar.graph,
+  flows: radar.flows,
+  signals: radar.signals,
+  chains: radar.chains,
+  categories: radar.categories,
 };
 const dataScript = `window.RADAR = ${JSON.stringify(data)};\n`;
 writeFileSync(join(out, 'data.js'), dataScript);
