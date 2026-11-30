@@ -1,13 +1,19 @@
-// Token Launch Radar v2 — entry program for make.fun token-radar-01.
+// Token Launch Radar v3 — entry program for make.fun token-radar-01.
 // Node 22, standard library only. Reads the sealed snapshot, scores every
 // pre-token protocol with lib/radar.ts, and writes a complete /output:
 // board.json, data.js (the dashboard's data), dashboard/, screenshots/
 // and dossier.json via vendor/makefun-board.ts.
 //
-// v2: every value term is kept only if it passes two held-out tests,
-// launch odds are age-band only at half weight (category odds dropped),
-// all 758 protocols are accounted for in three named lanes, and farm
-// verdicts are priced per hour of active work.
+// v3: every value term is kept only if it passes two held-out tests
+// (5-fold and older-to-newer time split). New in v3: partial pooling of
+// category offsets, an ensemble of the global and pooled models,
+// winsorized growth, hazard-shaped seasoning, launch odds judged on
+// Brier score AND log-loss, a second placebo (label permutation), four
+// named lanes for all 758 protocols, per-chain farm economics with
+// break-even share and break-even implied value, and a snapshot-only
+// risk score. Any candidate that loses either held-out test is dropped
+// and the loss is recorded in docs/VALIDATION.md — the shipped model is
+// whatever the tests chose, not whatever looked cleverest.
 //
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input <snapshot.json>
 // The grader runs it as `node main.ts` with /input/snapshot.json and /output.
