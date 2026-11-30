@@ -1,8 +1,13 @@
-// Token Launch Radar — entry program for make.fun token-radar-01.
+// Token Launch Radar v2 — entry program for make.fun token-radar-01.
 // Node 22, standard library only. Reads the sealed snapshot, scores every
 // pre-token protocol with lib/radar.ts, and writes a complete /output:
 // board.json, data.js (the dashboard's data), dashboard/, screenshots/
 // and dossier.json via vendor/makefun-board.ts.
+//
+// v2: every value term is kept only if it passes two held-out tests,
+// launch odds are age-band only at half weight (category odds dropped),
+// all 758 protocols are accounted for in three named lanes, and farm
+// verdicts are priced per hour of active work.
 //
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input <snapshot.json>
 // The grader runs it as `node main.ts` with /input/snapshot.json and /output.
@@ -49,6 +54,8 @@ const data = {
   validation: radar.validation,
   rows: radar.board,
   live: radar.live,
+  lanes: radar.lanes,
+  lane_rows: radar.lane_rows,
 };
 const dataScript = `window.RADAR = ${JSON.stringify(data)};\n`;
 writeFileSync(join(out, 'data.js'), dataScript);
