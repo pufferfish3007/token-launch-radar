@@ -28,7 +28,7 @@ Growth comes from the protocol's own 7-day TVL change, seasoning from how long i
 - Comps fit: `log10(FDV) = 3.194 + 0.498 x log10(TVL)` on 90 cleaned live-token comps
 - Validation, refit per fold (v1 → v2): 5-fold median miss x3.21 → x2.92 (52.2% within 3x), leave-one-out blind x3.25 → x2.96, time-split x2.67 → x2.23
 - Term tests: growth and seasoning each beat the curve alone on both held-out tests, so they stay. Per-category intercepts do not improve held-out error, so the global curve ships. A deterministic noise control makes 5-fold worse (x3.35), so the placebo fails as it must.
-- Launch odds: age-band odds beat the global rate on both Brier tests (5-fold 0.157 vs 0.166, time-split 0.137 vs 0.154). Category odds lose to age-only on both tests and are dropped; category x age wins only the time split. The cohort token rate rises with age (8% under a year, 33% over three) — the dashboard shows the curve as measured.
+- Launch odds: age-band odds beat the global rate on both Brier tests (5-fold 0.157 vs 0.166, time-split 0.137 vs 0.154). Category odds lose to age-only on both tests and are dropped; category x age wins only the time split. The cohort token rate rises with age (8.6% under a year, 13.4% at 1–2 years, 18.7% at 2–3 years, 33.3% over three) — the dashboard shows the curve as measured, with the caveat that a still-pre-token 3y+ protocol has already survived years without launching.
 - Top implied: Sentora Curator, $70.5M; Steakhouse Financial, $69.3M
 
 ## Run it
