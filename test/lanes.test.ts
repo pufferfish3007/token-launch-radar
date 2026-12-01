@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isExchange, isSetAside, setAsideReason, classifyLanes, labelsFor, buildGraph } from '../lib/lanes.ts';
+import { isExchange, isSetAside, setAsideReason, classifyLanes, labelsFor } from '../lib/lanes.ts';
+import { buildGraph } from '../lib/graph.ts';
 import { fixtureSnapshot } from './fixtures.ts';
 import type { SnapProtocol } from '../lib/types.ts';
 

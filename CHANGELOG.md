@@ -1,5 +1,151 @@
 # Changelog — Token Launch Radar
 
+## Uncertainty intervals (1 Dec 2026) — conformal 80% P10–P90 on every implied value
+
+Display, not a model change: the shipped model, the point estimates
+and the ranking are untouched (fresh build vs the pre-interval board:
+0 non-interval field changes across 198 rows). Every row now carries
+its honest range, computed in the pipeline (`lib/intervals.ts`,
+normalised split-conformal per age band from the shipped model's
+5-fold residuals, q = 1.271) and only displayed by the dashboard: a
+P10–P90 board column as multiples of implied with a high/med/low
+label, the full interval in dollars on each intel page, and the method
++ band table on the Model page. Coverage, measured honestly:
+**80.0% in-sample, 80.0% blind (5-fold, leave-one-out)** — per band
+75–90%. Widths follow the diagnosis: <1y ×279 and unknown ×207, 1–2y
+×24; median width across the board ×76.4. A plain per-band quantile
+was tried first and rejected (2–3y came out wider than <1y despite a
+smaller SD — noisy order statistics at n=10–29). Byte budget held:
+dashboard source 64,684 → **64,768 bytes** (cap 65,536), paid for by
+trimming comments, prose and five dead CSS rules; no v5 feature
+removed. Screenshots replaced (1-board, 2-entity, 3-model). Tests
+45/45 (4 new). Nothing was pushed or submitted.
+
+## Young-comps diagnostic (1 Dec 2026) — why young comps are hard to value
+
+Research, not a release: no model change, no dashboard change, no
+submission. The v6 finding — test sets get harder as they get younger —
+was traced to its sources with `scripts/young-comps-diagnosis.ts` (full
+report in `docs/YOUNG-COMPS.md`, summary in `docs/VALIDATION.md`).
+
+**Findings.** The "young comps are hard" framing was imprecise: the hard
+groups are <1y comps (n=10, fold median ×7.05, residual SD 0.944) and
+unknown-age comps (n=22, fold median ×5.11 — the worst group), while 1–2y
+comps are among the easiest to fit (×2.29, SD 0.534). TVL instability is
+dead as an explanation (young TVL is calmer: |change_7d| median 6.1% vs
+10.5%). The real effects: a systematic young hype premium (+0.339 log,
+×2.18, t=2.52 — but small vs noise and unshippable, every correction has
+already lost); unknown-age comps as a distinct worst population whose
+lumping into "old" erases the young-vs-old gap; and outliers — the top 3
+young comps hold 55% of young residual sum-of-squares, and dropping just
+bitway-earn (r=+2.215, ×164 miss) closes the fold mean gap entirely. No
+available field explains the residual: the only screen is a mechanical
+artifact (log mcap vs its own residual) plus chain×young, whose two forms
+both lose the gate decisively. **Scoreboard: 28 value candidates lost vs
+0 won.** Recommendation recorded: stop digging the model; the data that
+could fix <1y/unknown pricing is not in the 10 snapshot fields. v4
+remains the counting entry; nothing was pushed or submitted.
+
+## v6 investigation (1 Dec 2026) — the age regimes, tested fairly and dropped
+
+v6 is an investigation, not a release: no model change, no dashboard
+change, no submission. The v5 lead — two age regimes (<2y vs ≥2y),
+best fold ever (×2.69) but a time-split tie by construction — was
+re-tested with a fair time split. The diagnosis proved the v5 tie
+was an artifact (0 young comps in the pre-2024 train set). A cutoff
+scan found exactly one testable cutoff in this snapshot,
+**2025-10-01** (train 58: young 17, old 41; test 10, all young),
+chosen from counts before any error number was seen.
+
+**Result: DROP, all cutoffs.** The pre-registered 2y hypothesis
+fails its gate (fold ×2.69 WIN, time ×7.13 LOSE vs baseline ×6.80,
+LOO ×2.74 OK). The 2.5y/3y variants win the median on the fold and
+on two time splits — but only 3–4 of 10–16 test comps improve, the
+mean log-error is worse on every time split, within-3x is worse or
+tied everywhere, and 3y loses the 2025-04 split outright (×3.50 vs
+×2.80). The Chow test finds no significant slope difference
+(t=−0.57) and only a borderline level difference (t=1.85). The
+genuine finding is about the data: the youngest comps are far
+harder to price (median miss ×6.80 for the 10 youngest vs ×2.03–
+2.23 for older test sets), and no separate line fixes it. Full
+numbers in `docs/VALIDATION.md` ("v6 age-regime investigation");
+reproduce with `scripts/age-regime-diagnosis.ts`,
+`scripts/age-regimes-v6.ts`, `scripts/age-regimes-v6b.ts`,
+`scripts/age-regimes-v6c.ts`. `ageRegimeBuild` gained optional
+`(cutYears=2, minN=15)` parameters (defaults preserve v5 behaviour);
+fresh build is byte-identical to v5 (dossier 432,760 bytes),
+`npm test` 41/41. **v4 remains the counting entry; nothing was
+pushed or submitted.**
+
+## v5 (1 Dec 2026) — the hunter's tool around the same model, and a failed submission gate
+
+The v5 hypothesis was that the fitting machinery itself — robust
+fitting, an interaction, learned shrinkage, a ratio target, separate
+young/old regimes, a median-bias calibration, a fitted launch-odds
+model — would beat the v3 model. **None did.** All nine value
+hypotheses and all seven logistic odds variants lost on the two
+held-out tests, so v5 ships the v3 value model and the v3 odds
+unchanged for the third version running — and records every loss in
+`docs/VALIDATION.md`, including the age-regime lead that is a time
+tie by construction and the reason the logistic odds collapse on the
+time split. What v5 changes is the hunter system, the responsive
+dashboard and the engineering around the fit.
+
+**Submission gate (§11.7–§11.8): FAILED.** The mock-judge is 3 wins
+and 2 ties (≥4 needed), and no hypothesis won — so under the
+megaprompt's own rules v5 must not be submitted. That is the rule
+working as designed: it exists to stop a polish-only version from
+spending a submission slot.
+
+### Changed
+
+- **Model: unchanged.** `log10(FDV) = 3.194 + 0.498 × log10(TVL)` on 90
+  comps; 5-fold ×2.92, LOO ×2.96, time-split ×2.23; odds age-band 75%
+  band weight (Brier 0.155/0.131, log-loss 0.483/0.438). Board 198
+  rows, 32 FARM / 57 THIN / 109 SKIP, watchlist 40/40.
+- **Hunter system (§6):** Hunt Score 0–100 (value 40%, odds 25%,
+  momentum 20%, risk 15%, weights fixed a priori) with the ranking
+  check stated honestly — it does **not** separate FARM from SKIP
+  cleanly (lowest FARM 19.2, highest SKIP 38.4; Spearman 0.577);
+  a flip condition for all 57 THIN rows; a gas break-even for all 32
+  FARM rows (31 of 32 survive doubled gas); launch candidates by
+  distance to the 5 nearest comps with the separation check (comps
+  0.66 vs board 0.72); a 10-kind signal taxonomy (45 signals; three
+  kinds fire zero times and say so); a hunt page (`#/hunt`) and a
+  watchlist page (`#/watchlist`).
+- **Architecture:** three layers — `lib/radar.ts` is orchestration
+  only (183 lines); the gate in `lib/gating.ts`, the v5 builders in
+  `lib/candidates.ts`, all regression in `lib/regress.ts`, the odds
+  splits in `lib/odds-eval.ts`, the graph in `lib/graph.ts`, the
+  signals in `lib/signals.ts`, the hunter system in `lib/hunt.ts`,
+  the intel assembly in `lib/intel.ts`; 19 modules, no logic file
+  over 300 lines, zero dead code.
+- **Efficiency:** build 2.37 s (v4: 3.87 s) — screening skips LOO
+  (only the shipped model reports it) and the odds evaluation
+  prepares each training set once instead of rescanning it per test
+  row (identical numbers, verified by a byte-identical `board.json`
+  against the v4 baseline). Dossier 432,760 bytes (v4: 488,058) —
+  three JPEG screenshots at quality 70. Dashboard 64,684 bytes:
+  under the 65,536-byte kit cap, **over the ≤58,000 stretch target**
+  (recorded in `docs/VALIDATION.md`).
+- **Dashboard:** hunt + watchlist routes; the board becomes cards at
+  360px with no horizontal scroll (proof: `docs/responsive-360.jpg`);
+  a light theme (persisted); a one-tap FARM-only filter; a
+  copy-summary button on every intel page; v5 candidate and logistic
+  odds tables on the model page; gas break-even per FARM row; one
+  shared `tbl()` table builder. All v4 features kept.
+- **Tests:** 41 tests (v4: 24) — new `test/candidates.test.ts` and
+  `test/hunt.test.ts`; the v5 combined spec wins both tests on the
+  synthetic fixture (and ships there), while on the real snapshot it
+  loses, which is exactly what the gate is for.
+- **Docs:** new `docs/SIGNALS.md`, `docs/HUNT.md`, `docs/ATM.md`
+  (competitive research: nine assigned repos + five new ones),
+  `docs/LIVE-BACKEND.md` + `live/` (optional 15-minute poller, delta
+  feed, 5-rule alerts — stdlib only, never imported by the pipeline).
+- **Screenshots:** 1-board, 2-hunt, 3-graph at quality 70
+  (274,696 bytes raw); the 360px card proof lives in `docs/` because
+  the kit requires a short side ≥800. The old 2-entity shot is gone.
+
 ## v4 (1 Dec 2026) — the Arkham-level tool around the same model
 
 The v4 hypothesis was that the comps, the curve shape, chain

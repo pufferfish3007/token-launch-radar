@@ -7,7 +7,7 @@
 
 import type { SnapProtocol } from './types.ts';
 import type { CompPoint } from './comps.ts';
-import { ols } from './fit.ts';
+import { ols } from './regress.ts';
 import { noiseMultiplier } from './util.ts';
 
 export function medianMiss(errs: number[]): number {
@@ -33,11 +33,17 @@ export interface EvalResult {
 /** Evaluate a model builder on the comps. The builder receives the
  *  training points and returns a predictor of log10(FDV) — it is
  *  called once per fold, once per left-out comp, and once for the
- *  time split, so anything it fits comes from the training set only. */
+ *  time split, so anything it fits comes from the training set only.
+ *  v5 efficiency: `skipLoo` skips the leave-one-out loop. The LOO
+ *  numbers are only ever reported for the SHIPPED model (the
+ *  candidate tables show fold and time-split only), so screening
+ *  candidates without LOO changes no reported number and cuts about
+ *  90% of a screening evaluation (90 of 96 model builds are LOO). */
 export function evalModel(
   build: (train: CompPoint[]) => (p: SnapProtocol) => number,
   comps: CompPoint[],
   protos: Map<string, SnapProtocol>,
+  skipLoo = false,
 ): EvalResult {
   const sorted = [...comps].sort((a, b) => (a.slug < b.slug ? -1 : 1));
   const foldErrs: number[] = [];
@@ -51,12 +57,14 @@ export function evalModel(
     }
   }
   const looErrs: number[] = [];
-  for (let i = 0; i < comps.length; i += 1) {
-    const train = comps.filter((_, j) => j !== i);
-    const predict = build(train);
-    const pt = comps[i] as CompPoint;
-    const p = protos.get(pt.slug) as SnapProtocol;
-    looErrs.push(Math.abs(pt.y - predict(p)));
+  if (!skipLoo) {
+    for (let i = 0; i < comps.length; i += 1) {
+      const train = comps.filter((_, j) => j !== i);
+      const predict = build(train);
+      const pt = comps[i] as CompPoint;
+      const p = protos.get(pt.slug) as SnapProtocol;
+      looErrs.push(Math.abs(pt.y - predict(p)));
+    }
   }
   const trainT = comps.filter((pt) => pt.listed !== null && pt.listed < '2024-01-01');
   const testT = comps.filter((pt) => pt.listed !== null && pt.listed >= '2024-01-01');
@@ -70,7 +78,11 @@ export function evalModel(
   }
   return {
     foldMedian: medianMiss(foldErrs), foldWithin: within3(foldErrs),
-    looMedian: medianMiss(looErrs), looWithin: within3(looErrs),
+    // -1 is the sentinel for "not computed" when skipLoo is set:
+    // a real median miss is always >= 1, so -1 can never be read
+    // as a result. Only the shipped model's LOO is ever reported.
+    looMedian: skipLoo ? -1 : medianMiss(looErrs),
+    looWithin: skipLoo ? -1 : within3(looErrs),
     timeMedian, timeWithin, timeTrain: trainT.length, timeTest: testT.length,
   };
 }

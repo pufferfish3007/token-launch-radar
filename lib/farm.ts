@@ -5,7 +5,6 @@
 // so the reader can see how much of the verdict is gas.
 
 import type { SnapProtocol } from './types.ts';
-import { yearsBetween } from './util.ts';
 
 // The hourly bar a verdict must clear to be FARM, in USD per active hour.
 export const FARM_THRESHOLD_PER_HOUR = 100;
@@ -156,8 +155,4 @@ export function farmVerdict(
     breakEvenShare: Math.round((totalCost / expected) * 1_000_000) / 1_000_000,
     breakEvenImplied: Math.max(1, Math.round(totalCost / (farmerShare * odds))),
   };
-}
-
-export function ageOf(p: SnapProtocol, asOf: string): number | null {
-  return yearsBetween(p.listed_at, asOf);
 }

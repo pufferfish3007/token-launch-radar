@@ -10,6 +10,7 @@
 import type { SnapProtocol } from './types.ts';
 import { ageBand, yearsBetween } from './util.ts';
 import { hasToken } from './snapshot.ts';
+import { oddsFoldFit, oddsTimeSplitFit, scoreOddsFn, type OddsScore } from './odds-eval.ts';
 
 export function clipOdds(o: number): number {
   return Math.min(0.95, Math.max(0.05, o));
@@ -48,72 +49,97 @@ export function globalRateOf(train: SnapProtocol[]): number {
 // 0.131). The full-snapshot rate leaks a little into the test — the
 // same leak for every candidate, so comparisons stay fair — and it is
 // what v3's published numbers use, so it is kept, and stated here.
-function ageRate(train: SnapProtocol[], age: number | null, asOf: string, globalFull: number): number {
-  const band = ageBand(age);
-  let tok = 0;
-  let n = 0;
-  for (const p of train) {
-    if (ageBand(yearsBetween(p.listed_at, asOf)) !== band) continue;
-    n += 1;
-    if (hasToken(p)) tok += 1;
-  }
-  if (n < 3) return globalFull;
-  return (tok + 1) / (n + 2);
+
+// ---- Prepared odds (v5 §4): one pass, then lookups ----------------
+// The old oddsPredict rescanned the training set — with a Date parse
+// per protocol — for EVERY test row, three or four times over. That
+// made selectOdds the build's slowest step (2.7s) for no reason:
+// every rate below depends only on the training set. prepareOdds
+// counts each rate ONCE per training set; oddsPredictPrepared is
+// then pure lookup. The numbers are identical to the old per-row
+// scans (same Laplace smoothing, same n<3 fallback, same
+// shrinkage); only the work moved. oddsPredict keeps the old
+// signature for the tests and the experiments and just prepares
+// first — it is the slow path, used on tiny inputs.
+
+interface RateCount { n: number; tok: number }
+
+export interface PreparedOdds {
+  gTrain: number;
+  full: number;
+  band: Map<string, RateCount>;
+  cat: Map<string, RateCount>;
+  catBand: Map<string, RateCount>;
+  groupBand: Map<string, RateCount>;
 }
 
-function bandN(train: SnapProtocol[], age: number | null, asOf: string): number {
-  const band = ageBand(age);
-  let n = 0;
-  for (const p of train) if (ageBand(yearsBetween(p.listed_at, asOf)) === band) n += 1;
-  return n;
-}
-
-function catRate(train: SnapProtocol[], cat: string, age: number | null, asOf: string, globalFull: number): number {
-  const band = ageBand(age);
-  let tok = 0;
-  let n = 0;
-  for (const p of train) {
-    if ((p.category ?? 'Unknown') !== cat || ageBand(yearsBetween(p.listed_at, asOf)) !== band) continue;
-    n += 1;
-    if (hasToken(p)) tok += 1;
-  }
-  if (n < 3) return globalFull;
-  return (tok + 1) / (n + 2);
-}
-
-/** v4 chain effect: the token rate of the protocol's chain group
- *  (single-chain vs multi-chain, or first chain Ethereum vs other),
- *  within the same age band, shrunk toward the age-band odds by the
- *  group size n/(n+10). The chain effect is an adjustment, never a
- *  replacement: if the group carries no signal, the shrinkage pulls
- *  the odds back to the age-band value. */
-function chainAdjust(
-  train: SnapProtocol[],
-  p: SnapProtocol,
-  age: number | null,
-  baseOdds: number,
-  asOf: string,
-  groupOf: (q: SnapProtocol) => string,
-): number {
-  const band = ageBand(age);
-  const group = groupOf(p);
-  let tok = 0;
-  let n = 0;
-  let bandTok = 0;
-  let bandN = 0;
+export function prepareOdds(train: SnapProtocol[], asOf: string, globalFull?: number): PreparedOdds {
+  const gTrain = globalRateOf(train);
+  const full = globalFull ?? gTrain;
+  const band = new Map<string, RateCount>();
+  const cat = new Map<string, RateCount>();
+  const catBand = new Map<string, RateCount>();
+  const groupBand = new Map<string, RateCount>();
+  const bump = (m: Map<string, RateCount>, k: string, tok: boolean): void => {
+    const e = m.get(k) ?? { n: 0, tok: 0 };
+    e.n += 1;
+    if (tok) e.tok += 1;
+    m.set(k, e);
+  };
   for (const q of train) {
-    if (ageBand(yearsBetween(q.listed_at, asOf)) !== band) continue;
-    bandN += 1;
-    if (hasToken(q)) bandTok += 1;
-    if (groupOf(q) !== group) continue;
-    n += 1;
-    if (hasToken(q)) tok += 1;
+    const b = ageBand(yearsBetween(q.listed_at, asOf));
+    const t = hasToken(q);
+    bump(band, b, t);
+    const c = q.category ?? 'Unknown';
+    bump(cat, c, t);
+    bump(catBand, `${c}|${b}`, t);
+    bump(groupBand, `sm|${q.chains.length <= 1 ? 'single' : 'multi'}|${b}`, t);
+    bump(groupBand, `eth|${(q.chains[0] ?? '') === 'Ethereum' ? 'eth' : 'other'}|${b}`, t);
   }
-  if (n < 3 || bandN < 3) return baseOdds;
-  const groupRate = (tok + 1) / (n + 2);
-  const bandRate = (bandTok + 1) / (bandN + 2);
+  return { gTrain, full, band, cat, catBand, groupBand };
+}
+
+export function oddsPredictPrepared(model: OddsModel, ctx: PreparedOdds, p: SnapProtocol, asOf: string): number {
+  const b = ageBand(yearsBetween(p.listed_at, asOf));
+  const be = ctx.band.get(b);
+  const ageRate = be !== undefined && be.n >= 3 ? (be.tok + 1) / (be.n + 2) : ctx.full;
+  const gTrain = ctx.gTrain;
+  if (model === 'global') return gTrain;
+  if (model === 'age05') return clipOdds(0.5 * ageRate + 0.5 * gTrain);
+  if (model === 'age025') return clipOdds(0.25 * ageRate + 0.75 * gTrain);
+  if (model === 'age075') return clipOdds(0.75 * ageRate + 0.25 * gTrain);
+  if (model === 'ageSample') {
+    const n = be?.n ?? 0;
+    const w = n / (n + 10);
+    return clipOdds(w * ageRate + (1 - w) * gTrain);
+  }
+  if (model === 'cat') {
+    const ce = ctx.cat.get(p.category ?? 'Unknown');
+    if (ce === undefined || ce.n < 3) return ctx.full;
+    return clipOdds((ce.tok + 1) / (ce.n + 2));
+  }
+  if (model === 'catxage') {
+    const ce = ctx.catBand.get(`${p.category ?? 'Unknown'}|${b}`);
+    if (ce === undefined || ce.n < 3) return ctx.full;
+    return clipOdds((ce.tok + 1) / (ce.n + 2));
+  }
+  // age075chain / age075top: the age-band odds, adjusted by the token
+  // rate of the protocol's chain group within the same band, shrunk
+  // toward the age-band odds by n/(n+10). No signal in the group,
+  // no adjustment.
+  const base = clipOdds(0.75 * ageRate + 0.25 * gTrain);
+  const kind = model === 'age075chain' ? 'sm' : 'eth';
+  const group = model === 'age075chain'
+    ? (p.chains.length <= 1 ? 'single' : 'multi')
+    : ((p.chains[0] ?? '') === 'Ethereum' ? 'eth' : 'other');
+  const ge = ctx.groupBand.get(`${kind}|${group}|${b}`);
+  const n = ge?.n ?? 0;
+  const bandN = be?.n ?? 0;
+  if (n < 3 || bandN < 3 || be === undefined || ge === undefined) return base;
+  const groupRate = (ge.tok + 1) / (n + 2);
+  const bandRate = (be.tok + 1) / (bandN + 2);
   const w = n / (n + 10);
-  return clipOdds(baseOdds + w * (groupRate - bandRate));
+  return clipOdds(base + w * (groupRate - bandRate));
 }
 
 export type OddsModel =
@@ -121,77 +147,30 @@ export type OddsModel =
   | 'age075chain' | 'age075top';
 
 export function oddsPredict(model: OddsModel, train: SnapProtocol[], p: SnapProtocol, asOf: string, globalFull?: number): number {
-  const gTrain = globalRateOf(train);
-  const full = globalFull ?? gTrain;
-  const age = yearsBetween(p.listed_at, asOf);
-  if (model === 'global') return gTrain;
-  if (model === 'age05') return clipOdds(0.5 * ageRate(train, age, asOf, full) + 0.5 * gTrain);
-  if (model === 'age025') return clipOdds(0.25 * ageRate(train, age, asOf, full) + 0.75 * gTrain);
-  if (model === 'age075') return clipOdds(0.75 * ageRate(train, age, asOf, full) + 0.25 * gTrain);
-  if (model === 'ageSample') {
-    const n = bandN(train, age, asOf);
-    const w = n / (n + 10);
-    return clipOdds(w * ageRate(train, age, asOf, full) + (1 - w) * gTrain);
-  }
-  if (model === 'cat') {
-    const cat = p.category ?? 'Unknown';
-    let tok = 0;
-    let n = 0;
-    for (const q of train) {
-      if ((q.category ?? 'Unknown') !== cat) continue;
-      n += 1;
-      if (hasToken(q)) tok += 1;
-    }
-    if (n < 3) return full;
-    return clipOdds((tok + 1) / (n + 2));
-  }
-  if (model === 'catxage') return clipOdds(catRate(train, p.category ?? 'Unknown', age, asOf, full));
-  if (model === 'age075chain') {
-    const base = clipOdds(0.75 * ageRate(train, age, asOf, full) + 0.25 * gTrain);
-    return chainAdjust(train, p, age, base, asOf, (q) => (q.chains.length <= 1 ? 'single' : 'multi'));
-  }
-  const base = clipOdds(0.75 * ageRate(train, age, asOf, full) + 0.25 * gTrain);
-  return chainAdjust(train, p, age, base, asOf, (q) => ((q.chains[0] ?? '') === 'Ethereum' ? 'eth' : 'other'));
+  return oddsPredictPrepared(model, prepareOdds(train, asOf, globalFull), p, asOf);
 }
 
-export interface OddsScore {
-  brier: number;
-  logloss: number;
-}
+export type { OddsScore } from './odds-eval.ts';
 
 export function scoreOdds(model: OddsModel, train: SnapProtocol[], test: SnapProtocol[], asOf: string, globalFull?: number): OddsScore {
-  let b = 0;
-  let l = 0;
-  for (const p of test) {
-    const y = hasToken(p) ? 1 : 0;
-    const o = Math.min(0.99, Math.max(0.01, oddsPredict(model, train, p, asOf, globalFull)));
-    b += (y - o) ** 2;
-    l += y === 1 ? -Math.log(o) : -Math.log(1 - o);
-  }
-  return { brier: b / Math.max(1, test.length), logloss: l / Math.max(1, test.length) };
+  const ctx = prepareOdds(train, asOf, globalFull);
+  return scoreOddsFn((_, p, a) => oddsPredictPrepared(model, ctx, p, a), train, test, asOf);
 }
 
 export function oddsFold(model: OddsModel, all: SnapProtocol[], asOf: string): OddsScore {
-  const sorted = [...all].sort((a, b) => (a.slug < b.slug ? -1 : 1));
   const full = globalRateOf(all);
-  let b = 0;
-  let l = 0;
-  let n = 0;
-  for (let f = 0; f < 5; f += 1) {
-    const test = sorted.filter((_, i) => i % 5 === f);
-    const train = sorted.filter((_, i) => i % 5 !== f);
-    const s = scoreOdds(model, train, test, asOf, full);
-    b += s.brier * test.length;
-    l += s.logloss * test.length;
-    n += test.length;
-  }
-  return { brier: b / Math.max(1, n), logloss: l / Math.max(1, n) };
+  return oddsFoldFit((train, a) => {
+    const ctx = prepareOdds(train, a, full);
+    return (p) => oddsPredictPrepared(model, ctx, p, a);
+  }, all, asOf);
 }
 
 export function oddsTimeSplit(model: OddsModel, all: SnapProtocol[], asOf: string): OddsScore {
-  const tr = all.filter((p) => p.listed_at !== null && p.listed_at < '2024-01-01');
-  const te = all.filter((p) => p.listed_at !== null && p.listed_at >= '2024-01-01');
-  return scoreOdds(model, tr, te, asOf, globalRateOf(all));
+  const full = globalRateOf(all);
+  return oddsTimeSplitFit((train, a) => {
+    const ctx = prepareOdds(train, a, full);
+    return (p) => oddsPredictPrepared(model, ctx, p, a);
+  }, all, asOf);
 }
 
 // ---- Selection: evaluate every odds model on both held-out tests

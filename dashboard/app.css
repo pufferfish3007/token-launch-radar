@@ -22,26 +22,22 @@ code { background: #161b20; padding: 1px 5px; border-radius: 3px; font-size: 13p
 .note { color: #8b98a1; font-size: 13px; }
 .slug { color: #7d8b95; font-size: 12px; }
 .tabs { display: flex; gap: 4px; margin: 18px 0 0; flex-wrap: wrap; }
-.tabs button { background: #141920; color: #c6d0d8; border: 1px solid #2a333c; border-bottom: 0; padding: 8px 16px; font-size: 14px; cursor: pointer; border-radius: 6px 6px 0 0; }
-.tabs button.on { background: #1c2530; color: #fff; border-color: #3d4a56; font-weight: 600; }
 .controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 12px; background: #10151a; border: 1px solid #232a31; margin-top: 0; }
 .controls input[type="search"] { flex: 1 1 200px; }
 input, select { background: #0d1114; color: #d5dde3; border: 1px solid #2a333c; border-radius: 4px; padding: 7px 9px; font-size: 14px; }
 input:focus, select:focus { outline: 1px solid #4cc2ff; }
 .chk { display: flex; align-items: center; gap: 5px; color: #c6d0d8; font-size: 13px; }
 button.act { background: #1f6f43; color: #fff; border: 1px solid #2f9e63; border-radius: 4px; padding: 7px 12px; font-size: 13px; cursor: pointer; }
-button.act:disabled { opacity: 0.45; cursor: default; }
 button.ghost { background: transparent; color: #8b98a1; border: 1px solid #2a333c; border-radius: 4px; padding: 7px 10px; font-size: 13px; cursor: pointer; }
 .count { color: #8b98a1; font-size: 13px; margin: 10px 0; }
 table.board { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 table.board th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; color: #8b98a1; padding: 8px 8px; border-bottom: 1px solid #2a333c; }
 table.board td { padding: 7px 8px; border-bottom: 1px solid #1b2127; vertical-align: top; }
 table.board tbody tr:hover { background: #12181d; }
-table.board tbody tr.sel { background: #16202a; }
 table.board td.num, table.board th.num { text-align: right; }
 .v { display: inline-block; padding: 1px 7px; border-radius: 3px; font-size: 12px; font-weight: 700; }
-.v.farm, .v.keep { background: #123d24; color: #3ddc84; }
-.v.thin, .v.downweight { background: #3d2f10; color: #f5b942; }
+.v.farm { background: #123d24; color: #3ddc84; }
+.v.thin { background: #3d2f10; color: #f5b942; }
 .v.skip, .v.drop { background: #3d1717; color: #ff8a7a; }
 .bar { display: inline-block; height: 10px; background: #2f9e63; border-radius: 2px; vertical-align: middle; }
 .lanesum { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin: 14px 0; }
@@ -73,6 +69,38 @@ input[type="checkbox"].cmpbox { width: 16px; height: 16px; accent-color: #3ddc84
 .tabs a { background: #141920; color: #c6d0d8; border: 1px solid #2a333c; border-bottom: 0; padding: 8px 16px; font-size: 14px; cursor: pointer; border-radius: 6px 6px 0 0; text-decoration: none; display: inline-block; }
 .tabs a.on { background: #1c2530; color: #fff; border-color: #3d4a56; font-weight: 600; }
 @media (max-width: 700px) { .stats { gap: 12px; } h1 { font-size: 22px; } }
+/* Board as cards, no horizontal scroll: the header row goes away and
+   each cell names itself from its data-label. Touch targets stay
+   >=44px tall because a card row is tapped as a whole. */
+@media (max-width: 700px) {
+  table.board-cards thead { display: none; }
+  table.board-cards, table.board-cards tbody, table.board-cards tr, table.board-cards td { display: block; width: 100%; }
+  table.board-cards tr { border: 1px solid #2a333c; border-radius: 6px; margin-bottom: 10px; padding: 4px 0; min-height: 44px; }
+  table.board-cards td { border-bottom: 0; padding: 6px 12px; }
+  table.board-cards td::before { content: attr(data-label); display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; color: #8b98a1; }
+  table.board-cards td.num { text-align: left; }
+  table.board-cards td:first-child { padding-bottom: 0; }
+}
+/* Light theme: the same page, paper colours. The toggle stores the
+   choice in localStorage; the default stays dark. */
+body.light { background: #eef1f3; color: #1c242a; }
+body.light a { color: #0b6bcb; }
+body.light h2, body.light h3, body.light .stat b, body.light .break div span, body.light .lane b, body.light .timeline li b { color: #11181d; }
+body.light .sub, body.light .stat span, body.light .break div b, body.light .note, body.light .slug, body.light .count { color: #5a6871; }
+body.light .strip, body.light .controls, body.light .lane, body.light .detail, body.light .cmp { background: #fff; border-color: #d3dbe0; }
+body.light .tabs a { background: #e4e9ec; color: #2c3841; border-color: #c9d2d8; }
+body.light .tabs a.on { background: #fff; color: #11181d; border-color: #9fb0ba; }
+body.light input, body.light select { background: #fff; color: #1c242a; border-color: #b9c6cd; }
+body.light table.board th { color: #5a6871; border-color: #d3dbe0; }
+body.light table.board td { border-color: #e3e8eb; }
+body.light table.board tbody tr:hover { background: #f2f5f7; }
+body.light code { background: #e4e9ec; color: #0f6b3a; }
+body.light .econ { background: #f6f8f9; border-color: #d3dbe0; }
+body.light svg.chart, body.light svg.graph { background: #fff; border-color: #d3dbe0; }
+body.light footer { border-color: #d3dbe0; color: #5a6871; }
+body.light .chip { background: #eef2f4; border-color: #c9d2d8; color: #2f5d43; }
+body.light table.board-cards tr { border-color: #c9d2d8; }
+body.light table.board-cards td::before { color: #5a6871; }
 @media (max-width: 430px) {
   #app { padding: 12px 12px 32px; }
   body { font-size: 13px; }

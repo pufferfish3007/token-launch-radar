@@ -1,29 +1,32 @@
-// Token Launch Radar v4 — orchestration only. The model lives in
-// lib/fit.ts, the odds in lib/odds.ts, the tests in lib/validate.ts,
-// the lanes/graph/labels in lib/lanes.ts and the farm in lib/farm.ts.
-// This file wires them together: evaluate every candidate on both
-// held-out tests, ship only what wins both, price the board, and
-// assemble the validation record the dashboard shows. It is the one
-// place that decides what ships — and the decision is the tests', not
-// the author's. See docs/VALIDATION.md for the v4 hypothesis and the
-// outcome of every candidate, including the ones that lost.
+// Token Launch Radar v5 — orchestration only. The model decision
+// lives in lib/gating.ts (every candidate on both held-out tests, the
+// gate decides what ships), the odds in lib/odds.ts, the board in
+// lib/board.ts, the intel in lib/intel.ts and the hunter system in
+// lib/hunt.ts. This file wires them together and assembles the
+// validation record the dashboard shows. It decides nothing about
+// the model — the gate in lib/gating.ts does. See
+// docs/VALIDATION.md for every hypothesis and its outcome,
+// including the ones that lost.
 
-import type { BoardRow, RadarResult, Snapshot, SnapProtocol, Validation } from './types.ts';
-import { parseSnapshot, hasToken } from './snapshot.ts';
-import { compPoints, V3_RULES, type CompPoint } from './comps.ts';
-import { buildModel, ensemblePredict, ols, V3_SPEC, type BuiltModel, type ModelSpec } from './fit.ts';
-import { globalRateOf, selectOdds } from './odds.ts';
-import { beatsBase, evalModel, noisePredict, permutedPredict, type EvalResult } from './validate.ts';
-import { classifyLanes, buildCategoryAggs, buildChainAggs, buildFlows, buildGraph, buildLabels, buildSignals, isExchange, isSetAside } from './lanes.ts';
-import { FARM_THRESHOLD_PER_HOUR } from './farm.ts';
+import type { BoardRow, OddsTest, RadarResult, Snapshot, SnapProtocol, Validation } from './types.ts';
+import type { CompPoint } from './comps.ts';
+import { parseSnapshot } from './snapshot.ts';
+import { compPoints, V3_RULES } from './comps.ts';
+import { buildModel, V3_SPEC, type ModelSpec } from './fit.ts';
+import { ols } from './regress.ts';
+import { globalRateOf, oddsFold, oddsTimeSplit, selectOdds } from './odds.ts';
+import { beatsBase, type EvalResult } from './validate.ts';
+import { evaluateShippedModel, winsorBounds } from './gating.ts';
 import { buildBoard } from './board.ts';
+import { FARM_THRESHOLD_PER_HOUR } from './farm.ts';
 import { buildTermTests, buildCompsTests, buildV4Candidates } from './report.ts';
+import { buildIntel } from './intel.ts';
+import { calibrateIntervals } from './intervals.ts';
+import { median } from './util.ts';
+import { evalLogistic, evalLogisticFallback, type LogisticOpts } from './candidates.ts';
 
 export { parseSnapshot };
 export type { BoardRow, RadarResult, Snapshot, SnapProtocol, Validation };
-
-
-const fmt = (x: number | null): string => (x === null ? 'n/a' : 'x' + x.toFixed(2));
 
 export function buildRadar(snap: Snapshot): RadarResult {
   const protos = new Map<string, SnapProtocol>();
@@ -34,241 +37,83 @@ export function buildRadar(snap: Snapshot): RadarResult {
   const fit = ols(comps);
   const globalFull = globalRateOf(snap.protocols);
 
-  // ---- Candidate builders: each takes training points and returns a
-  // predictor of log10(FDV). Everything a builder fits comes from the
-  // training set only.
+  // ---- The shipped model, chosen by the gate in lib/gating.ts.
+  const ship = evaluateShippedModel(protos, comps, asOf);
+  const evFull = ship.bundle.evFull;
+  const wins = (ev: EvalResult): boolean => beatsBase(ev.foldMedian, ev.timeMedian, evFull.foldMedian, evFull.timeMedian);
+
+  // ---- Report tables: the term tests, the comps ablations and the
+  // v4 candidate summary. Formatting only — the decisions were made
+  // by the gate. See lib/report.ts.
+  const termTests = buildTermTests(ship.bundle, ship.flags, wins);
   const specBuild = (spec: ModelSpec) => (train: CompPoint[]) => {
     const m = buildModel(spec, train, protos, asOf);
     return (p: SnapProtocol) => m.predict(p);
   };
-  const winsorBounds = (train: CompPoint[]): [number, number] => {
-    const ch = train.map((pt) => protos.get(pt.slug)?.change_7d ?? null).filter((x): x is number => x !== null).sort((a, b) => a - b);
-    if (ch.length < 10) return [-20, 20];
-    return [ch[Math.floor(0.05 * (ch.length - 1))] as number, ch[Math.floor(0.95 * (ch.length - 1))] as number];
-  };
-  const winsorBuild = (train: CompPoint[]) => {
-    const [lo, hi] = winsorBounds(train);
-    const m = buildModel({ ...V3_SPEC, growthLo: lo, growthHi: hi }, train, protos, asOf);
-    return (p: SnapProtocol) => m.predict(p);
-  };
-  const curveOnlyBuild = (train: CompPoint[]) => {
-    const f = ols(train);
-    return (p: SnapProtocol) => f.intercept + f.slope * Math.log10(Math.max(1, p.tvl_usd));
-  };
-
-  // ---- Value-model evaluations (v3 candidates re-run + v4 §5).
-  const evCurve = evalModel(curveOnlyBuild, comps, protos);
-  const evFull = evalModel(specBuild(V3_SPEC), comps, protos);
-  const evGrowth = evalModel(specBuild({ ...V3_SPEC, season: 'none' }), comps, protos);
-  const evSeason = evalModel(specBuild({ ...V3_SPEC, growth: false }), comps, protos);
-  const evNoise = evalModel((train) => noisePredict(ols(train)), comps, protos);
-  const evPerm = evalModel((train) => permutedPredict(train), comps, protos);
-  const evCatFixed = evalModel(specBuild({ ...V3_SPEC, poolK: 0, poolScope: 'category', poolMinN: 10 }), comps, protos);
-  const evPool = [5, 10, 20].map((k) => ({ k, ev: evalModel(specBuild({ ...V3_SPEC, poolK: k, poolScope: 'category' }), comps, protos) }));
-  const evCatchain = [5, 10, 20].map((k) => ({ k, ev: evalModel(specBuild({ ...V3_SPEC, poolK: k, poolScope: 'catchain' }), comps, protos) }));
-  const evEnsemble = evalModel((train) => {
-    const m1 = buildModel(V3_SPEC, train, protos, asOf);
-    const m2 = buildModel({ ...V3_SPEC, poolK: 10, poolScope: 'category' }, train, protos, asOf);
-    return ensemblePredict([m1, m2], [0.5, 0.5]);
-  }, comps, protos);
-  const evWinsor = evalModel(winsorBuild, comps, protos);
-  const evHazard = evalModel(specBuild({ ...V3_SPEC, season: 'hazard' }), comps, protos);
-  const evQuad = evalModel(specBuild({ ...V3_SPEC, curve: 'quad' }), comps, protos);
-  const evPiece = evalModel(specBuild({ ...V3_SPEC, curve: 'piecewise' }), comps, protos);
-  const evHhiLogn = evalModel(specBuild({ ...V3_SPEC, hhi: 'logn' }), comps, protos);
-  const evHhiInvn = evalModel(specBuild({ ...V3_SPEC, hhi: 'invn' }), comps, protos);
-  const evExp = [1, 1.5, 2.5, 3].map((exp) => ({ exp, ev: evalModel(specBuild({ ...V3_SPEC, growthExp: exp }), comps, protos) }));
-  const evEns3 = evalModel((train) => {
-    const m1 = buildModel(V3_SPEC, train, protos, asOf);
-    const m2 = buildModel({ ...V3_SPEC, poolK: 10, poolScope: 'category' }, train, protos, asOf);
-    const m3 = buildModel({ ...V3_SPEC, curve: 'piecewise' }, train, protos, asOf);
-    return ensemblePredict([m1, m2, m3], [1 / 3, 1 / 3, 1 / 3]);
-  }, comps, protos);
-
-  // ---- Gating: win BOTH tests beyond a x0.01 tie band, or drop.
-  const wins = (ev: EvalResult): boolean => beatsBase(ev.foldMedian, ev.timeMedian, evFull.foldMedian, evFull.timeMedian);
-  const bestOf = <T,>(cs: { ev: EvalResult }[]): T | null => {
-    const w = cs.filter((c) => wins(c.ev));
-    if (w.length === 0) return null;
-    w.sort((a, b) => (a.ev.foldMedian + (a.ev.timeMedian ?? 9)) - (b.ev.foldMedian + (b.ev.timeMedian ?? 9)));
-    return w[0] as T;
-  };
-  const poolWin = bestOf<{ k: number; ev: EvalResult }>(evPool);
-  const catchainWin = bestOf<{ k: number; ev: EvalResult }>(evCatchain);
-  const expWin = bestOf<{ exp: number; ev: EvalResult }>(evExp);
-  const curveWin = wins(evQuad) && evQuad.foldMedian + (evQuad.timeMedian ?? 9) <= evPiece.foldMedian + (evPiece.timeMedian ?? 9) ? 'quad' as const
-    : wins(evPiece) ? 'piecewise' as const : null;
-  const hhiWin = wins(evHhiLogn) && evHhiLogn.foldMedian + (evHhiLogn.timeMedian ?? 9) <= evHhiInvn.foldMedian + (evHhiInvn.timeMedian ?? 9) ? 'logn' as const
-    : wins(evHhiInvn) ? 'invn' as const : null;
-  const ensembleWin = wins(evEnsemble);
-  const winsorWin = wins(evWinsor);
-  const hazardWin = wins(evHazard);
-  const ens3Win = wins(evEns3);
-  // Best pooled winner across both scopes (category vs category x chain).
-  const poolBest = (() => {
-    const cs: { k: number; scope: 'category' | 'catchain'; ev: EvalResult }[] = [];
-    if (poolWin) cs.push({ k: poolWin.k, scope: 'category', ev: poolWin.ev });
-    if (catchainWin) cs.push({ k: catchainWin.k, scope: 'catchain', ev: catchainWin.ev });
-    if (cs.length === 0) return null;
-    cs.sort((a, b) => (a.ev.foldMedian + (a.ev.timeMedian ?? 9)) - (b.ev.foldMedian + (b.ev.timeMedian ?? 9)));
-    return cs[0] as { k: number; scope: 'category' | 'catchain'; ev: EvalResult };
-  })();
-
-  // ---- Combined model: the winning candidates together, tested as a
-  // whole against the base. If it does not win both tests, the best
-  // single winner ships; if nothing won, the v3 model ships unchanged.
-  const combinedBuild = (train: CompPoint[]) => {
-    let spec: ModelSpec = { ...V3_SPEC };
-    if (curveWin) spec = { ...spec, curve: curveWin };
-    if (poolBest) spec = { ...spec, poolK: poolBest.k, poolScope: poolBest.scope };
-    if (hhiWin) spec = { ...spec, hhi: hhiWin };
-    if (expWin) spec = { ...spec, growthExp: expWin.exp };
-    if (hazardWin) spec = { ...spec, season: 'hazard' };
-    if (winsorWin) {
-      const [lo, hi] = winsorBounds(train);
-      spec = { ...spec, growthLo: lo, growthHi: hi };
-    }
-    const m = buildModel(spec, train, protos, asOf);
-    return (p: SnapProtocol) => m.predict(p);
-  };
-  const anyWin = poolBest !== null || winsorWin || hazardWin || curveWin !== null || hhiWin !== null || expWin !== null;
-  const evCombined = anyWin ? evalModel(combinedBuild, comps, protos) : null;
-  const combinedWins = evCombined !== null && wins(evCombined);
-
-  // The shipped predictor, plus a BuiltModel for the growth/seasoning
-  // factors the board shows (ensembles fall back to the global model
-  // for those factors — the ensemble only changes the prediction).
-  let shippedPredict: (p: SnapProtocol) => number;
-  let shippedFactors: BuiltModel;
-  let shippedDesc = 'v3 model: global curve + clamped growth + linear seasoning (no v4 candidate won both held-out tests)';
-  let shippedSpec: ModelSpec = { ...V3_SPEC };
-  let growthMode: 'clamped' | 'winsorized' = 'clamped';
-  let seasoningMode: 'linear' | 'hazard' = 'linear';
-  let ensembleWeight: number | null = null;
-  let pooledK: number | null = null;
-  if (combinedWins && evCombined !== null) {
-    shippedSpec = { ...V3_SPEC };
-    if (curveWin) shippedSpec = { ...shippedSpec, curve: curveWin };
-    if (poolBest) { shippedSpec = { ...shippedSpec, poolK: poolBest.k, poolScope: poolBest.scope }; pooledK = poolBest.k; }
-    if (hhiWin) shippedSpec = { ...shippedSpec, hhi: hhiWin };
-    if (expWin) shippedSpec = { ...shippedSpec, growthExp: expWin.exp };
-    if (hazardWin) { shippedSpec = { ...shippedSpec, season: 'hazard' }; seasoningMode = 'hazard'; }
-    if (winsorWin) { const [lo, hi] = winsorBounds(comps); shippedSpec = { ...shippedSpec, growthLo: lo, growthHi: hi }; growthMode = 'winsorized'; }
-    shippedFactors = buildModel(shippedSpec, comps, protos, asOf);
-    shippedPredict = (p) => shippedFactors.predict(p);
-    shippedDesc = 'v4 model: ' + shippedFactors.describe();
-  } else if (ens3Win) {
-    const m1 = buildModel(V3_SPEC, comps, protos, asOf);
-    const m2 = buildModel({ ...V3_SPEC, poolK: 10, poolScope: 'category' }, comps, protos, asOf);
-    const m3 = buildModel({ ...V3_SPEC, curve: 'piecewise' }, comps, protos, asOf);
-    shippedPredict = ensemblePredict([m1, m2, m3], [1 / 3, 1 / 3, 1 / 3]);
-    shippedFactors = m1;
-    ensembleWeight = 1 / 3;
-    shippedDesc = 'v4 model: ensemble, equal thirds global + pooled k=10 + piecewise';
-  } else if (ensembleWin) {
-    const m1 = buildModel(V3_SPEC, comps, protos, asOf);
-    const m2 = buildModel({ ...V3_SPEC, poolK: 10, poolScope: 'category' }, comps, protos, asOf);
-    shippedPredict = ensemblePredict([m1, m2], [0.5, 0.5]);
-    shippedFactors = m1;
-    ensembleWeight = 0.5;
-    shippedDesc = 'v4 model: ensemble, half global curve + half pooled-category (k=10) model';
-  } else if (poolBest) {
-    shippedSpec = { ...V3_SPEC, poolK: poolBest.k, poolScope: poolBest.scope };
-    pooledK = poolBest.k;
-    shippedFactors = buildModel(shippedSpec, comps, protos, asOf);
-    shippedPredict = (p) => shippedFactors.predict(p);
-    shippedDesc = `v4 model: global curve + pooled ${poolBest.scope} offsets (k=${poolBest.k})`;
-  } else {
-    shippedFactors = buildModel(V3_SPEC, comps, protos, asOf);
-    shippedPredict = (p) => shippedFactors.predict(p);
-  }
-  // The shipped predictor's own evaluation: the v3 model reuses evFull;
-  // anything else is rebuilt on each training fold, exactly as the
-  // candidates were, so its numbers are comparable.
-  const shippedIsV3 = shippedDesc.startsWith('v3 model');
-  const evShip = shippedIsV3 ? evFull : evalModel((train) => {
-    if (combinedWins) return combinedBuild(train);
-    if (ens3Win) {
-      const m1 = buildModel(V3_SPEC, train, protos, asOf);
-      const m2 = buildModel({ ...V3_SPEC, poolK: 10, poolScope: 'category' }, train, protos, asOf);
-      const m3 = buildModel({ ...V3_SPEC, curve: 'piecewise' }, train, protos, asOf);
-      return ensemblePredict([m1, m2, m3], [1 / 3, 1 / 3, 1 / 3]);
-    }
-    if (ensembleWin) {
-      const m1 = buildModel(V3_SPEC, train, protos, asOf);
-      const m2 = buildModel({ ...V3_SPEC, poolK: 10, poolScope: 'category' }, train, protos, asOf);
-      return ensemblePredict([m1, m2], [0.5, 0.5]);
-    }
-    const m = buildModel(shippedSpec, train, protos, asOf);
-    return (p: SnapProtocol) => m.predict(p);
-  }, comps, protos);
-
-  // ---- Report tables: the term tests, the comps ablations and the
-  // v4 candidate summary. Formatting only — the decisions were made
-  // by the gate above. See lib/report.ts.
-  const termTests = buildTermTests(
-    {
-      evCurve, evGrowth, evSeason, evFull, evPool, evEnsemble, evWinsor,
-      evHazard, evCatFixed, evNoise, evPerm, evQuad, evPiece, evHhiLogn,
-      evHhiInvn, evExp, evCatchain, evEns3,
-    },
-    { ensembleWin, winsorWin, hazardWin, ens3Win },
-    wins,
-  );
   const compsTests = buildCompsTests(snap, protos, evFull, specBuild, V3_SPEC);
-  const v4Candidates = buildV4Candidates(
-    {
-      evCurve, evGrowth, evSeason, evFull, evPool, evEnsemble, evWinsor,
-      evHazard, evCatFixed, evNoise, evPerm, evQuad, evPiece, evHhiLogn,
-      evHhiInvn, evExp, evCatchain, evEns3,
-    },
-    wins,
-    ens3Win,
-  );
+  const v4Candidates = buildV4Candidates(ship.bundle, wins, ship.flags.ens3Win);
+
+  // ---- v5 logistic odds (§7.6): five plain variants and the two
+  // band-fallback variants, judged on Brier AND log-loss on both
+  // held-out tests against the v3 odds. None of them ships unless it
+  // wins all four numbers; the table records every one.
+  const oddsBaseF = oddsFold('age075', snap.protocols, asOf);
+  const oddsBaseT = oddsTimeSplit('age075', snap.protocols, asOf);
+  const v5OddsTests: OddsTest[] = ([
+    ['logistic bands only (v5 §7.6, sanity)', { tvl: false, growth: false, chains: false }, false],
+    ['logistic bands + logTVL (v5 §7.6)', { tvl: true, growth: false, chains: false }, false],
+    ['logistic bands + 7-day change (v5 §7.6)', { tvl: false, growth: true, chains: false }, false],
+    ['logistic bands + logTVL + 7-day change (v5 §7.6)', { tvl: true, growth: true, chains: false }, false],
+    ['logistic bands + logTVL + 7-day change + chain count (v5 §7.6)', { tvl: true, growth: true, chains: true }, false],
+    ['logistic bands + logTVL + 7-day change, v3 band fallback (v5 §7.6)', { tvl: true, growth: true, chains: false }, true],
+    ['logistic bands + 7-day change, v3 band fallback (v5 §7.6)', { tvl: false, growth: true, chains: false }, true],
+  ] as [string, LogisticOpts, boolean][]).map(([label, opts, fallback]) => {
+    const s = fallback
+      ? evalLogisticFallback(opts, snap.protocols, asOf)
+      : evalLogistic(opts, snap.protocols, asOf);
+    const win = s.brier < oddsBaseF.brier && s.brier_time < oddsBaseT.brier
+      && s.logloss < oddsBaseF.logloss && s.logloss_time < oddsBaseT.logloss;
+    return {
+      model: label,
+      brier_fold: s.brier, brier_time: s.brier_time,
+      logloss_fold: s.logloss, logloss_time: s.logloss_time,
+      decision: win ? 'keep' : 'drop',
+    };
+  });
 
   // ---- Launch odds: evaluated and selected in lib/odds.ts (both
   // held-out tests, Brier AND log-loss, vs the v3 odds).
-  const { shipped: shippedOdds, mode: oddsMode, tests: oddsTests, forAge: oddsFor, curve: oddsCurve } = selectOdds(snap.protocols, asOf, globalFull);
+  const { mode: oddsMode, tests: oddsTests, forAge: oddsFor, curve: oddsCurve } = selectOdds(snap.protocols, asOf, globalFull);
 
-  const [winLo, winHi] = winsorBounds(comps);
+  const [winLo, winHi] = winsorBounds(comps, protos);
 
   const catComps = new Map<string, number>();
   for (const pt of comps) {
     const cat = protos.get(pt.slug)?.category ?? 'Unknown';
     catComps.set(cat, (catComps.get(cat) ?? 0) + 1);
   }
-  const { board: top, nPreToken, farmSensitivity, gasSensitivity } = buildBoard(snap, protos, shippedPredict, shippedFactors, oddsFor, catComps);
+  // ---- 80% conformal intervals around every implied value. The
+  // point estimates and the ranking never move for them; the widths
+  // come from the shipped model's own 5-fold residuals per age band
+  // (lib/intervals.ts). The fold builder refits the shipped spec, so
+  // it must mirror the shipped model — the test suite checks the fold
+  // median miss from that loop against the validation record.
+  const intervals = calibrateIntervals(comps, protos, asOf, ship.predict, (train) => {
+    const m = buildModel(ship.spec, train, protos, asOf);
+    return (p: SnapProtocol) => m.predict(p);
+  });
+  const halfWidths = new Map(intervals.bands.map((b) => [b.band, b.halfWidth]));
 
-  // ---- Lanes, labels, graph, flows, signals, aggregates.
+  const { board: top, nPreToken, farmSensitivity, gasSensitivity, gasBreakeven } = buildBoard(
+    snap, protos, ship.predict, ship.factors, oddsFor, catComps, halfWidths,
+  );
+
+  // ---- Lanes, labels, graph, flows, signals, hunter system,
+  // aggregates and the live-token table: lib/intel.ts.
   const boardSlugs = new Set(top.map((r) => r.slug));
-  const { lanes, laneRows } = classifyLanes(snap, boardSlugs, top.length);
-  const labels = buildLabels(top);
-  const graph = buildGraph(top);
-  const laneOf = (p: SnapProtocol): string => {
-    if (boardSlugs.has(p.slug)) return 'On the board';
-    if (hasToken(p)) return 'Already has a token';
-    if (isExchange(p)) return 'Exchange — not a launch candidate';
-    if (isSetAside(p) || p.symbol !== null) return 'Token-adjacent — no launch of its own';
-    return 'Pre-token, below the board cut';
-  };
-  const flows = buildFlows(snap, laneOf);
-  const signals = buildSignals(snap, top);
-  const chains = buildChainAggs(snap, top);
-  const categories = buildCategoryAggs(snap, top, catComps);
+  const intel = buildIntel(snap, top, boardSlugs, catComps, protos, comps);
 
-  const live = snap.protocols
-    .filter((p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0)
-    .map((p) => ({
-      slug: p.slug,
-      name: p.name,
-      category: p.category ?? 'Unknown',
-      tvl_usd: p.tvl_usd,
-      mcap_usd: p.mcap_usd as number,
-      ratio: Math.round(((p.mcap_usd as number) / p.tvl_usd) * 100) / 100,
-    }))
-    .sort((a, b) => b.mcap_usd - a.mcap_usd)
-    .slice(0, 50);
-
+  const evShip = ship.evShip;
   const validation: Validation = {
     n_comps: comps.length,
     intercept: fit.intercept,
@@ -281,60 +126,79 @@ export function buildRadar(snap: Snapshot): RadarResult {
     time_within_3x: evShip.timeWithin,
     time_train: evShip.timeTrain,
     time_test: evShip.timeTest,
-    curve_only_fold: evCurve.foldMedian,
-    curve_only_time: evCurve.timeMedian,
-    shipped_model: shippedDesc,
-    pooled_k: pooledK,
-    ensemble_weight: ensembleWeight,
-    growth_mode: growthMode,
-    growth_exponent: shippedSpec.growthExp,
-    curve_shape: shippedSpec.curve,
-    hhi_mode: shippedSpec.hhi,
-    seasoning_mode: seasoningMode,
+    curve_only_fold: ship.bundle.evCurve.foldMedian,
+    curve_only_time: ship.bundle.evCurve.timeMedian,
+    shipped_model: ship.desc,
+    pooled_k: ship.pooledK,
+    ensemble_weight: ship.ensembleWeight,
+    growth_mode: ship.growthMode,
+    growth_exponent: ship.spec.growthExp,
+    curve_shape: ship.spec.curve,
+    hhi_mode: ship.spec.hhi,
+    seasoning_mode: ship.seasoningMode,
     odds_mode: oddsMode,
     winsorize_lo_pct: Math.round(winLo * 10) / 10,
     winsorize_hi_pct: Math.round(winHi * 10) / 10,
     term_tests: termTests,
     odds_tests: oddsTests,
-    pooled_tests: evPool.map(({ k, ev }) => ({ k, fold_median_miss: ev.foldMedian, time_median_miss: ev.timeMedian })),
-    ensemble_fold_median_miss: evEnsemble.foldMedian,
-    ensemble_time_median_miss: evEnsemble.timeMedian,
-    winsorize_fold_median_miss: evWinsor.foldMedian,
-    winsorize_time_median_miss: evWinsor.timeMedian,
-    hazard_season_fold_median_miss: evHazard.foldMedian,
-    hazard_season_time_median_miss: evHazard.timeMedian,
-    combined_fold_median_miss: evCombined?.foldMedian ?? null,
-    combined_time_median_miss: evCombined?.timeMedian ?? null,
-    noise_fold_median_miss: evNoise.foldMedian,
-    noise_fold_within_3x: evNoise.foldWithin,
-    perm_fold_median_miss: evPerm.foldMedian,
-    perm_fold_within_3x: evPerm.foldWithin,
-    category_test_fold: evCatFixed.foldMedian,
-    category_test_time: evCatFixed.timeMedian,
+    pooled_tests: ship.bundle.evPool.map(({ k, ev }) => ({ k, fold_median_miss: ev.foldMedian, time_median_miss: ev.timeMedian })),
+    ensemble_fold_median_miss: ship.bundle.evEnsemble.foldMedian,
+    ensemble_time_median_miss: ship.bundle.evEnsemble.timeMedian,
+    winsorize_fold_median_miss: ship.bundle.evWinsor.foldMedian,
+    winsorize_time_median_miss: ship.bundle.evWinsor.timeMedian,
+    hazard_season_fold_median_miss: ship.bundle.evHazard.foldMedian,
+    hazard_season_time_median_miss: ship.bundle.evHazard.timeMedian,
+    combined_fold_median_miss: ship.evCombined?.foldMedian ?? null,
+    combined_time_median_miss: ship.evCombined?.timeMedian ?? null,
+    noise_fold_median_miss: ship.bundle.evNoise.foldMedian,
+    noise_fold_within_3x: ship.bundle.evNoise.foldWithin,
+    perm_fold_median_miss: ship.bundle.evPerm.foldMedian,
+    perm_fold_within_3x: ship.bundle.evPerm.foldWithin,
+    category_test_fold: ship.bundle.evCatFixed.foldMedian,
+    category_test_time: ship.bundle.evCatFixed.timeMedian,
     global_odds: Math.round(globalFull * 1000) / 1000,
     odds_curve: oddsCurve,
     farm_sensitivity: farmSensitivity,
     gas_sensitivity: gasSensitivity,
+    gas_breakeven: gasBreakeven,
     comps_tests: compsTests,
     v4_candidates: v4Candidates,
-    quad_fold_median_miss: evQuad.foldMedian,
-    quad_time_median_miss: evQuad.timeMedian,
-    piecewise_fold_median_miss: evPiece.foldMedian,
-    piecewise_time_median_miss: evPiece.timeMedian,
+    v5_candidates: ship.v5Candidates,
+    v5_odds_tests: v5OddsTests,
+    quad_fold_median_miss: ship.bundle.evQuad.foldMedian,
+    quad_time_median_miss: ship.bundle.evQuad.timeMedian,
+    piecewise_fold_median_miss: ship.bundle.evPiece.foldMedian,
+    piecewise_time_median_miss: ship.bundle.evPiece.timeMedian,
+    interval: {
+      level: intervals.level,
+      q: Math.round(intervals.q * 1000) / 1000,
+      bands: intervals.bands.map((b) => ({
+        band: b.band,
+        n: b.n,
+        half_width: Math.round(b.halfWidth * 1000) / 1000,
+        sd: Math.round(b.sd * 1000) / 1000,
+        width_ratio: Math.round(b.widthRatio * 10) / 10,
+        coverage_fold: Math.round(b.coverageFold * 1000) / 1000,
+      })),
+      coverage_in_sample: Math.round(intervals.coverageInSample * 1000) / 1000,
+      coverage_fold: Math.round(intervals.coverageFold * 1000) / 1000,
+      median_width_ratio: Math.round(median(top.map((r) => r.iv_hi_usd / Math.max(1, r.iv_lo_usd))) * 10) / 10,
+    },
   };
 
   return {
     board: top,
     validation,
-    live,
-    lanes,
-    lane_rows: laneRows,
-    labels,
-    graph,
-    flows,
-    signals,
-    chains,
-    categories,
+    hunt: intel.hunt,
+    live: intel.live,
+    lanes: intel.lanes,
+    lane_rows: intel.lane_rows,
+    labels: intel.labels,
+    graph: intel.graph,
+    flows: intel.flows,
+    signals: intel.signals,
+    chains: intel.chains,
+    categories: intel.categories,
     meta: {
       as_of: snap.as_of,
       source: snap.source,
@@ -345,23 +209,4 @@ export function buildRadar(snap: Snapshot): RadarResult {
       farm_threshold_usd_per_hour: FARM_THRESHOLD_PER_HOUR,
     },
   };
-}
-
-export function boardIssue(board: BoardRow[], snap: Snapshot): string | null {
-  if (board.length < 100) return `board has ${board.length} rows, need at least 100`;
-  const watch = new Set(snap.watchlist);
-  const seen = new Set(board.map((r) => r.slug));
-  for (const s of watch) if (!seen.has(s)) return `watchlist missing ${s}`;
-  for (let i = 0; i < board.length; i += 1) {
-    if (board[i]?.rank !== i + 1) return `rank ${i + 1} is wrong`;
-    if (i > 0 && (board[i] as BoardRow).implied_value_usd > (board[i - 1] as BoardRow).implied_value_usd) {
-      return 'implied value rises with rank';
-    }
-    const steps = (board[i] as BoardRow).farm_steps;
-    if (steps.length < 3 || steps.length > 12) return `row ${i + 1} has ${steps.length} farm steps`;
-    for (const s of steps) {
-      if (s.trim().length < 20 || s.trim().length > 600) return `row ${i + 1} has a farm step of ${s.trim().length} chars`;
-    }
-  }
-  return null;
 }

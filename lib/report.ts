@@ -123,6 +123,44 @@ export function buildCompsTests(
   return out;
 }
 
+// v5 candidate summary (for the dashboard's model table). The
+// decisions were made by the gate in lib/gating.ts; this only
+// formats them. The age-regime note is the pre-registered
+// degeneracy: its time test ties by construction (see
+// lib/candidates.ts), so the gate drops it — a tie is a loss.
+export interface V5EvalSet {
+  huber: EvalResult;
+  inter: EvalResult;
+  eb: EvalResult;
+  ratio: EvalResult;
+  ageRegime: EvalResult;
+  calibrated: EvalResult;
+  era: EvalResult;
+  huberInter: EvalResult;
+  huberAge: EvalResult;
+}
+
+export function buildV5Candidates(
+  e: V5EvalSet,
+  wins: (ev: EvalResult) => boolean,
+): CandidateTest[] {
+  const cand = (name: string, ev: EvalResult, note: string): CandidateTest => ({
+    candidate: name, fold_median_miss: ev.foldMedian, time_median_miss: ev.timeMedian,
+    decision: wins(ev) ? 'keep' : 'drop', note: `${note} Fold ${fmt(ev.foldMedian)}, time ${fmt(ev.timeMedian)}.`,
+  });
+  return [
+    cand('Huber robust base curve (v5 §7.1)', e.huber, 'IRLS Huber (c=1.345, MAD scale) on the base curve.'),
+    cand('TVL x growth interaction (v5 §7.2)', e.inter, 'Residual regression on (logTVL - mean) x log(growth).'),
+    cand('pooled category offsets, EB shrinkage (v5 §7.3)', e.eb, 'Shrinkage k learned from the train set (within/between residual variance).'),
+    cand('category median mcap/TVL ratio (v5 §7.4)', e.ratio, 'Prices the ratio, not the level; shrunk toward the global median ratio (k=5).'),
+    cand('age regimes, split at 2y (v5 §7.5)', e.ageRegime, 'Separate full models under and over 2 years. Time test is a tie BY CONSTRUCTION: the pre-2024 training set holds no young comps (see docs/VALIDATION.md).'),
+    cand('median-bias calibration (v5 §7.7)', e.calibrated, 'Predictions shifted by the training comps\u2019 median residual.'),
+    cand('listing-era regimes, <2022 vs 2022+ (v5 follow-up)', e.era, 'Separate full models before and after 2022 — the testable cousin of the age regimes.'),
+    cand('Huber + TVL x growth interaction (v5 follow-up)', e.huberInter, 'Both single-test winners together.'),
+    cand('Huber + age regimes (v5 follow-up)', e.huberAge, 'Huber curve inside the two age regimes.'),
+  ];
+}
+
 // v4 candidate summary (for the dashboard's model table).
 export function buildV4Candidates(
   b: EvalBundle,

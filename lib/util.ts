@@ -56,14 +56,45 @@ export function noiseMultiplier(slug: string): number {
   return 0.7 + 0.6 * (h / 0xffffffff);
 }
 
-/** Round to 4 significant figures: the byte-budget rounding for data.js.
- *  70,534,362 becomes 70,530,000; 0.1534 stays 0.1534. Values under 1000
- *  are untouched, so small figures keep full precision. */
-export function round4(x: number): number {
-  if (x === 0 || !Number.isFinite(x)) return x;
-  const a = Math.abs(x);
-  if (a < 1000) return Math.round(x * 1000) / 1000;
-  const digits = Math.floor(Math.log10(a)) - 3;
-  const f = 10 ** digits;
-  return Math.round(x / f) * f;
+/** Least squares for a small feature matrix, by Gaussian elimination
+ *  on the normal equations. Pure numbers: each row is a feature
+ *  vector, ys the targets. Returns one coefficient per feature. */
+export function leastSquares(rows: number[][], ys: number[]): number[] {
+  const k = rows[0]?.length ?? 0;
+  const ata: number[][] = Array.from({ length: k }, () => new Array<number>(k).fill(0));
+  const atb: number[] = new Array<number>(k).fill(0);
+  for (let i = 0; i < rows.length; i += 1) {
+    const f = rows[i] as number[];
+    const y = ys[i] as number;
+    for (let a = 0; a < k; a += 1) {
+      atb[a] = (atb[a] as number) + (f[a] as number) * y;
+      for (let b = 0; b < k; b += 1) {
+        (ata[a] as number[])[b] = ((ata[a] as number[])[b] as number) + (f[a] as number) * (f[b] as number);
+      }
+    }
+  }
+  const m = ata.map((row, i) => [...row, atb[i] as number]);
+  for (let col = 0; col < k; col += 1) {
+    let piv = col;
+    for (let r = col + 1; r < k; r += 1) {
+      if (Math.abs((m[r] as number[])[col] as number) > Math.abs((m[piv] as number[])[col] as number)) piv = r;
+    }
+    const tmp = m[col] as number[];
+    m[col] = m[piv] as number[];
+    m[piv] = tmp;
+    const div = (m[col] as number[])[col] as number;
+    if (Math.abs(div) < 1e-12) continue;
+    for (let r = 0; r < k; r += 1) {
+      if (r === col) continue;
+      const factor = ((m[r] as number[])[col] as number) / div;
+      for (let c = col; c <= k; c += 1) {
+        (m[r] as number[])[c] = ((m[r] as number[])[c] as number) - factor * ((m[col] as number[])[c] as number);
+      }
+    }
+  }
+  return m.map((row, i) => {
+    const div = row[i] as number;
+    return Math.abs(div) < 1e-12 ? 0 : (row[k] as number) / div;
+  });
 }
+

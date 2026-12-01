@@ -27,6 +27,11 @@ export interface BoardRow {
   name: string;
   rank: number;
   implied_value_usd: number;
+  /** 80% conformal interval around the implied value (log space,
+   *  half-width by age band — see lib/intervals.ts). The point
+   *  estimate and the rank never move for it. */
+  iv_lo_usd: number;
+  iv_hi_usd: number;
   expected_value_usd: number;
   curve_value_usd: number;
   tvl_usd: number;
@@ -114,6 +119,17 @@ export interface GasSensitivity {
   skip: number;
 }
 
+/** v5 §7.8: the gas multiplier at which each FARM row stops being
+ *  FARM, across the shipped board's FARM rows — the answer to "how
+ *  wrong can the gas table be before a FARM verdict dies". */
+export interface GasBreakeven {
+  min: number;
+  median: number;
+  max: number;
+  survive_2x: number;
+  n_farm: number;
+}
+
 export interface CompsTest {
   rule_change: string;
   n_comps: number;
@@ -198,6 +214,30 @@ export interface CategoryAgg {
   top_farm: string[];
 }
 
+/** One age band of the 80% conformal interval (lib/intervals.ts):
+ *  the half-width in log10, the band's residual SD, the width ratio
+ *  hi/lo, and the band's blind (5-fold, leave-one-out) coverage. */
+export interface IntervalBand {
+  band: string;
+  n: number;
+  half_width: number;
+  sd: number;
+  width_ratio: number;
+  coverage_fold: number;
+}
+
+/** The interval report shown on the Model page: nominal level, the
+ *  pooled normalised quantile q, per-band widths, and the two honest
+ *  coverages — in-sample and blind (5-fold). */
+export interface IntervalReport {
+  level: number;
+  q: number;
+  bands: IntervalBand[];
+  coverage_in_sample: number;
+  coverage_fold: number;
+  median_width_ratio: number;
+}
+
 export interface Validation {
   n_comps: number;
   intercept: number;
@@ -244,17 +284,24 @@ export interface Validation {
   odds_curve: OddsCurvePoint[];
   farm_sensitivity: FarmSensitivity[];
   gas_sensitivity: GasSensitivity[];
+  gas_breakeven: GasBreakeven;
   comps_tests: CompsTest[];
   v4_candidates: CandidateTest[];
+  v5_candidates: CandidateTest[];
+  v5_odds_tests: OddsTest[];
   quad_fold_median_miss: number;
   quad_time_median_miss: number | null;
   piecewise_fold_median_miss: number;
   piecewise_time_median_miss: number | null;
+  interval: IntervalReport;
 }
+
+import type { HuntData } from './hunt.ts';
 
 export interface RadarResult {
   board: BoardRow[];
   validation: Validation;
+  hunt: HuntData;
   live: { slug: string; name: string; category: string; tvl_usd: number; mcap_usd: number; ratio: number }[];
   lanes: LaneSummary[];
   lane_rows: LaneRow[];

@@ -26,7 +26,8 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { boardIssue, buildRadar, parseSnapshot } from './lib/radar.ts';
+import { buildRadar, parseSnapshot } from './lib/radar.ts';
+import { boardIssue } from './lib/board.ts';
 import { buildDossier } from './vendor/makefun-board.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -64,6 +65,7 @@ const data = {
   meta: radar.meta,
   validation: radar.validation,
   rows: radar.board,
+  hunt: radar.hunt,
   live: radar.live,
   lanes: radar.lanes,
   lane_rows: radar.lane_rows,

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseSnapshot } from '../lib/snapshot.ts';
-import { buildRadar, boardIssue } from '../lib/radar.ts';
+import { buildRadar } from '../lib/radar.ts';
+import { boardIssue } from '../lib/board.ts';
 import { fixtureSnapshot } from './fixtures.ts';
 
 test('parseSnapshot rejects bad JSON and missing fields', () => {
@@ -41,10 +42,18 @@ test('buildRadar on the fixture: ranks 1..N, implied non-increasing, watchlist c
   // Validation numbers are finite.
   assert.ok(Number.isFinite(r.validation.fold_median_miss));
   assert.ok(Number.isFinite(r.validation.time_median_miss ?? NaN) || r.validation.time_median_miss === null);
-  // The gate decides: on this small synthetic fixture a pooled model
-  // wins both tests, so the v4 model ships — the shipped description
-  // always says which model won and why.
-  assert.ok(r.validation.shipped_model.startsWith('v3 model') || r.validation.shipped_model.startsWith('v4 model'), r.validation.shipped_model);
+  // The gate decides: on this small synthetic fixture the v5 combined
+  // spec (Huber + TVL x growth interaction) wins both tests, so it
+  // ships here — while on the real snapshot every v5 candidate loses
+  // and the v3 model ships. The shipped description always says
+  // which model won and why; the test only pins that the gate named
+  // one of its three generations.
+  assert.ok(
+    r.validation.shipped_model.startsWith('v3 model')
+    || r.validation.shipped_model.startsWith('v4 model')
+    || r.validation.shipped_model.startsWith('v5 model'),
+    r.validation.shipped_model,
+  );
   const kept = r.validation.term_tests.filter((t) => t.decision === 'keep');
   assert.ok(kept.length >= 3, 'at least the base terms are kept');
 });

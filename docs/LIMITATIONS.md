@@ -28,24 +28,29 @@ inside this bounty.
 | U2 | No relation graph | **Fixed.** SVG graph on `#/graph`: 198 nodes sized by TVL and coloured by verdict, 699 edges to the top-4 neighbours by shared chains then TVL, radial by category, deterministic. See `docs/GRAPH.md`. |
 | U3 | No flow view — lanes are only lists | **Fixed.** `#/flows`: lane totals, top-8 chain totals, and 32 lane→chain links with TVL bars. The one assumption (TVL split equally across a protocol's chains) is stated on the page and in `docs/GRAPH.md`. |
 | U4 | No systematic labels | **Fixed.** Nine derived labels with definitions and counts (`docs/ENTITIES.md`); 195 of 198 board rows carry at least one. No label changes a rank or a verdict. |
-| U5 | No smart-money signals — outliers unmarked | **Fixed as far as the snapshot allows.** 20 outlier signals (growth >2σ per category, TVL ≥ p95 per category). True smart-money signals (wallets, flows, holders) are **impossible here**: the snapshot carries no wallet, transaction or holder data, and fetching it is forbidden. The signals are labelled outliers, never "smart money". |
-| U6 | No saved view / deep link | **Fixed.** Hash routing for every view (`#/board`, `#/protocol/<slug>`, `#/chain/<name>`, `#/category/<name>`, `#/graph`, `#/flows`, `#/signals`, `#/lanes`, `#/live`, `#/model`) and named saved views in `localStorage` (search, filters, sort). |
-| U7 | No keyboard shortcuts | **Fixed.** `/` search, `f` FARM-only toggle, `c` jump to compare, `1–4` board/lanes/graph/model, `Esc` back to board (or blur while typing). Listed in the footer. |
+| U5 | No smart-money signals — outliers unmarked | **Fixed as far as the snapshot allows.** 45 signals in ten kinds (see `docs/SIGNALS.md`). True smart-money signals (wallets, flows, holders) are **impossible here**: the snapshot carries no wallet, transaction or holder data, and fetching it is forbidden. The signals are labelled outliers, never "smart money". |
+| U6 | No saved view / deep link | **Fixed.** Hash routing for every view (`#/board`, `#/hunt`, `#/watchlist`, `#/protocol/<slug>`, `#/chain/<name>`, `#/category/<name>`, `#/graph`, `#/flows`, `#/signals`, `#/lanes`, `#/live`, `#/model`) and named saved views in `localStorage` (search, filters, sort). |
+| U7 | No keyboard shortcuts | **Fixed.** `/` search, `f` FARM-only toggle, `c` jump to compare, `1–5` board/lanes/graph/model/hunt, `Esc` back to board (or blur while typing). Listed in the footer. |
 | U8 | Farm plan is text only, no sense of time | **Fixed in list form, not as the SVG bar the prompt asked for.** Each entity page shows the plan as a timeline (step → day → minutes). An SVG bar would carry the same information at a large byte cost against the 65,536-byte dashboard budget; the list is the honest trade. |
 | U9 | No "why this rank" | **Fixed.** Every entity page decomposes the rank: curve × growth × seasoning ≈ implied, implied × odds = expected, plus the implied values of the rows immediately above and below. |
 | U10 | No chain & category pages | **Fixed.** `#/chain/<name>` (top 20 chains) and `#/category/<name>` (53 categories): protocol count, board count, TVL, median odds, comp count, top FARM rows, and the board rows in that group. |
-| U11 | No fuzzy search, no accessibility, no mobile layout | **Fixed.** Substring search falls back to subsequence (fuzzy) matching; tabs carry `role="tablist"`/`aria-selected`, inputs carry `aria-label`, the graph SVG carries `role="img"` and an `aria-label`; tables scroll horizontally and the layout stacks at 430px. |
+| U11 | No fuzzy search, no accessibility, no mobile layout | **Fixed.** Substring search falls back to subsequence (fuzzy) matching; tabs carry `role="tablist"`/`aria-selected`, inputs carry `aria-label`, the graph SVG carries `role="img"` and an `aria-label`; the board becomes cards at 360px with no horizontal scroll (proof: `docs/responsive-360.jpg`, checked by `scripts/shot.mjs`); a light theme is one tap away and persists in `localStorage`. |
 | U12 | Compare is lost on reload | **Fixed.** The compare selection (up to 3) persists in `localStorage`, as do capital and farmer share. |
 
 ## What cannot be fixed inside this bounty
 
-- **The model.** Fourteen value-model candidates and two odds candidates
-  lost across v3+v4. The snapshot's pricing signal is one log-log line;
-  a better fit needs historical prices, token supply or holder data,
-  none of which the snapshot carries and none of which may be fetched.
-  The 99% judge win rate sometimes asked for is not achievable — the
-  highest rate ever observed on this leaderboard is 96.77% — and this
-  repo never promises it.
+- **The model.** Twenty-three value-model candidates and nine odds
+  candidates lost across v3+v4+v5. The snapshot's pricing signal is
+  one log-log line; a better fit needs historical prices, token supply
+  or holder data, none of which the snapshot carries and none of which
+  may be fetched. The 99% judge win rate sometimes asked for is not
+  achievable — the highest rate ever observed on this leaderboard is
+  96.77% — and this repo never promises it. The one unconfirmed lead,
+  the age regimes (§7.5), needs young comps in a time-split training
+  set, which only a second snapshot could give.
+- **The submission gate.** v5 fails its own §11.7–§11.8 gate (mock-judge
+  3 wins, need ≥4; no hypothesis won), so under the megaprompt's rules
+  it must not be submitted. See `docs/VALIDATION.md`.
 - **On-chain truth.** No holder counts, no transactions, no wallet
   labels, no points programs, no launch dates. Every "Arkham-level"
   feature in v4 (entity pages, graph, flows, labels, signals) is derived

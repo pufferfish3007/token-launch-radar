@@ -21,67 +21,10 @@
 import type { SnapProtocol } from './types.ts';
 import type { CompPoint } from './comps.ts';
 import { clamp, median, yearsBetween } from './util.ts';
+import { huberOls, ols, olsMulti } from './regress.ts';
 import { bandRates } from './odds.ts';
 
-export interface OlsFit {
-  intercept: number;
-  slope: number;
-}
-
-export function ols(points: CompPoint[]): OlsFit {
-  const n = points.length;
-  const mx = points.reduce((s, p) => s + p.x, 0) / n;
-  const my = points.reduce((s, p) => s + p.y, 0) / n;
-  let num = 0;
-  let den = 0;
-  for (const p of points) {
-    num += (p.x - mx) * (p.y - my);
-    den += (p.x - mx) * (p.x - mx);
-  }
-  const slope = den === 0 ? 0 : num / den;
-  return { intercept: my - slope * mx, slope };
-}
-
-/** Least squares for a small feature matrix, by Gaussian elimination
- *  on the normal equations. Returns one coefficient per feature. */
-export function olsMulti(points: CompPoint[], features: (pt: CompPoint) => number[]): number[] {
-  const k = features(points[0] as CompPoint).length;
-  const ata: number[][] = Array.from({ length: k }, () => new Array<number>(k).fill(0));
-  const atb: number[] = new Array<number>(k).fill(0);
-  for (const pt of points) {
-    const f = features(pt);
-    for (let i = 0; i < k; i += 1) {
-      atb[i] = (atb[i] as number) + (f[i] as number) * pt.y;
-      for (let j = 0; j < k; j += 1) {
-        (ata[i] as number[])[j] = ((ata[i] as number[])[j] as number) + (f[i] as number) * (f[j] as number);
-      }
-    }
-  }
-  // Gaussian elimination with partial pivoting.
-  const a = ata.map((row, i) => [...row, atb[i] as number]);
-  for (let col = 0; col < k; col += 1) {
-    let piv = col;
-    for (let r = col + 1; r < k; r += 1) {
-      if (Math.abs((a[r] as number[])[col] as number) > Math.abs((a[piv] as number[])[col] as number)) piv = r;
-    }
-    const tmp = a[col] as number[];
-    a[col] = a[piv] as number[];
-    a[piv] = tmp;
-    const div = (a[col] as number[])[col] as number;
-    if (Math.abs(div) < 1e-12) continue;
-    for (let r = 0; r < k; r += 1) {
-      if (r === col) continue;
-      const factor = ((a[r] as number[])[col] as number) / div;
-      for (let c = col; c <= k; c += 1) {
-        (a[r] as number[])[c] = ((a[r] as number[])[c] as number) - factor * ((a[col] as number[])[c] as number);
-      }
-    }
-  }
-  return a.map((row, i) => {
-    const div = row[i] as number;
-    return Math.abs(div) < 1e-12 ? 0 : (row[k] as number) / div;
-  });
-}
+export type { OlsFit } from './regress.ts';
 
 export interface ModelSpec {
   curve: 'linear' | 'quad' | 'piecewise';
@@ -94,6 +37,13 @@ export interface ModelSpec {
   poolScope: 'category' | 'catchain';
   poolMinN: number;
   hhi: 'none' | 'logn' | 'invn';
+  /** v5 §7.1: Huber robust base curve instead of OLS (linear only). */
+  robust: 'none' | 'huber';
+  /** v5 §7.2: residual regression on (logTVL - mean) x log(growth). */
+  inter: boolean;
+  /** v5 §7.3: pool shrinkage k learned from the train set
+   *  (within/between residual variance) instead of a fixed grid. */
+  poolEB: boolean;
 }
 
 /** The v3 shipped model, as a spec: one global line, growth squared
@@ -101,6 +51,7 @@ export interface ModelSpec {
 export const V3_SPEC: ModelSpec = {
   curve: 'linear', growth: true, growthExp: 2, growthLo: -20, growthHi: 20,
   season: 'linear', poolK: null, poolScope: 'category', poolMinN: 0, hhi: 'none',
+  robust: 'none', inter: false, poolEB: false,
 };
 
 export interface BuiltModel {
@@ -152,18 +103,24 @@ export function buildModel(
     base = (x) => a + b * x + cc * Math.max(0, x - xBreak);
     localSlope = (x) => b + (x > xBreak ? cc : 0);
   } else {
-    const f = ols(train);
+    // v5 §7.1: Huber replaces OLS only on the linear curve; the
+    // quadratic/piecewise shapes keep OLS so one change is tested
+    // at a time.
+    const f = spec.robust === 'huber' ? huberOls(train) : ols(train);
     intercept = f.intercept;
     slope = f.slope;
     base = (x) => f.intercept + f.slope * x;
     localSlope = () => f.slope;
   }
 
-  const growthAdj = (p: SnapProtocol): number => {
+  const growthLog = (p: SnapProtocol): number => {
     if (!spec.growth) return 0;
     const w = p.change_7d === null ? 0 : clamp(p.change_7d / 100, spec.growthLo / 100, spec.growthHi / 100);
-    const g = clamp((1 + w) ** spec.growthExp, 0.7, 1.3);
-    return localSlope(Math.log10(Math.max(1, p.tvl_usd))) * Math.log10(g);
+    return Math.log10(clamp((1 + w) ** spec.growthExp, 0.7, 1.3));
+  };
+  const growthAdj = (p: SnapProtocol): number => {
+    if (!spec.growth) return 0;
+    return localSlope(Math.log10(Math.max(1, p.tvl_usd))) * growthLog(p);
   };
   const growthFactor = (p: SnapProtocol): number => {
     if (!spec.growth) return 1;
@@ -203,25 +160,46 @@ export function buildModel(
   };
 
   // Pooled offsets: mean residual of base+growth+season per group,
-  // shrunk by n/(n+k) toward zero.
+  // shrunk by n/(n+k) toward zero. v5 §7.3: with poolEB the shrinkage
+  // k is LEARNED from the train set (method of moments: within-group
+  // residual variance over between-group variance of the group means,
+  // clamped to [1, 50]) instead of taken from a fixed grid.
   let offsets: Map<string, number> | null = null;
-  if (spec.poolK !== null) {
-    const sums = new Map<string, { s: number; n: number }>();
+  let poolKEffective: number | null = null;
+  if (spec.poolK !== null || spec.poolEB) {
+    const byGroup = new Map<string, number[]>();
     for (const pt of train) {
       const p = protos.get(pt.slug) as SnapProtocol;
       const r = pt.y - (base(pt.x) + growthAdj(p) + seasonAdj(p));
       const key = poolKey(p, spec.poolScope);
-      const e = sums.get(key) ?? { s: 0, n: 0 };
-      e.s += r;
-      e.n += 1;
-      sums.set(key, e);
+      const list = byGroup.get(key) ?? [];
+      list.push(r);
+      byGroup.set(key, list);
+    }
+    let k = spec.poolK as number;
+    if (spec.poolEB) {
+      const means: number[] = [];
+      let within = 0;
+      let groups = 0;
+      for (const list of byGroup.values()) {
+        if (list.length < 2) continue;
+        const m = list.reduce((a, b) => a + b, 0) / list.length;
+        means.push(m);
+        within += list.reduce((a, r) => a + (r - m) * (r - m), 0) / (list.length - 1);
+        groups += 1;
+      }
+      const gm = means.length === 0 ? 0 : means.reduce((a, b) => a + b, 0) / means.length;
+      const between = means.length < 2 ? 0 : means.reduce((a, m) => a + (m - gm) * (m - gm), 0) / (means.length - 1);
+      k = between < 1e-12 ? 50 : clamp((within / Math.max(1, groups)) / between, 1, 50);
+      poolKEffective = Math.round(k * 100) / 100;
     }
     offsets = new Map<string, number>();
-    for (const [key, e] of sums) {
+    for (const [key, list] of byGroup) {
       // poolMinN: groups smaller than this get no offset at all (the
       // v2 record's raw category intercepts used min 10 comps).
-      if (e.n < spec.poolMinN) continue;
-      offsets.set(key, (e.s / e.n) * (e.n / (e.n + (spec.poolK as number))));
+      if (list.length < spec.poolMinN) continue;
+      const mean = list.reduce((a, b) => a + b, 0) / list.length;
+      offsets.set(key, mean * (list.length / (list.length + k)));
     }
   }
 
@@ -245,11 +223,33 @@ export function buildModel(
     hhiCoef = den === 0 ? 0 : num / den;
   }
 
+  // v5 §7.2: TVL x growth interaction — does growth change the
+  // slope? A centred feature, fitted on the train residuals like
+  // the HHI term: one more residual regression, not a refit.
+  let interCoef = 0;
+  let interXMean = 0;
+  if (spec.inter) {
+    interXMean = train.reduce((s, pt) => s + pt.x, 0) / Math.max(1, train.length);
+    let num = 0;
+    let den = 0;
+    for (const pt of train) {
+      const p = protos.get(pt.slug) as SnapProtocol;
+      const f = (pt.x - interXMean) * growthLog(p);
+      const r = pt.y - (base(pt.x) + growthAdj(p) + seasonAdj(p)
+        + (offsets?.get(poolKey(p, spec.poolScope)) ?? 0)
+        + (spec.hhi !== 'none' ? hhiCoef * (hhiFeature(p, spec.hhi as 'logn' | 'invn') - hhiMean) : 0));
+      num += f * r;
+      den += f * f;
+    }
+    interCoef = den === 0 ? 0 : num / den;
+  }
+
   const predict = (p: SnapProtocol): number => {
     const x = Math.log10(Math.max(1, p.tvl_usd));
     let v = base(x) + growthAdj(p) + seasonAdj(p);
     if (offsets !== null) v += offsets.get(poolKey(p, spec.poolScope)) ?? 0;
     if (spec.hhi !== 'none') v += hhiCoef * (hhiFeature(p, spec.hhi as 'logn' | 'invn') - hhiMean);
+    if (spec.inter) v += interCoef * (x - interXMean) * growthLog(p);
     return v;
   };
 
@@ -261,11 +261,12 @@ export function buildModel(
     intercept,
     slope,
     describe: () => {
-      const parts = [`${spec.curve} curve`];
+      const parts = [`${spec.curve} curve${spec.robust === 'huber' ? ' (Huber robust)' : ''}`];
       parts.push(spec.growth ? `growth^${spec.growthExp} [${spec.growthLo}%, ${spec.growthHi}%]` : 'no growth term');
       parts.push(`${spec.season} seasoning`);
-      if (spec.poolK !== null) parts.push(`pooled ${spec.poolScope} offsets (k=${spec.poolK}${spec.poolMinN > 0 ? `, min n=${spec.poolMinN}` : ''})`);
+      if (spec.poolK !== null || spec.poolEB) parts.push(`pooled ${spec.poolScope} offsets (k=${spec.poolEB ? `EB ${poolKEffective}` : spec.poolK}${spec.poolMinN > 0 ? `, min n=${spec.poolMinN}` : ''})`);
       if (spec.hhi !== 'none') parts.push(`HHI term (${spec.hhi}, coef ${hhiCoef.toFixed(3)})`);
+      if (spec.inter) parts.push(`TVL x growth interaction (coef ${interCoef.toFixed(3)})`);
       return parts.join(' + ');
     },
   };

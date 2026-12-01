@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ols, buildModel, V3_SPEC } from '../lib/fit.ts';
+import { buildModel, V3_SPEC } from '../lib/fit.ts';
+import { ols } from '../lib/regress.ts';
 import type { CompPoint } from '../lib/comps.ts';
 import type { SnapProtocol } from '../lib/types.ts';
 

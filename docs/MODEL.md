@@ -1,9 +1,10 @@
-# Model card — Token Launch Radar v4
+# Model card — Token Launch Radar v5
 
-> v4 ships the v3 model unchanged. Every v4 candidate lost both
-> held-out tests; the numbers below are therefore the v3 numbers, and
-> the v4 rows in the term table are all DROP. See `docs/VALIDATION.md`
-> for the full v4 candidate tables and the mock-judge.
+> v5 ships the v3 model unchanged, for the third version running.
+> Every v5 candidate lost both held-out tests; the numbers below are
+> therefore the v3 numbers, and the v5 rows in the term table are all
+> DROP. See `docs/VALIDATION.md` for the full v5 candidate tables,
+> the age-regime finding, and the mock-judge.
 
 ## What the model is
 
@@ -40,6 +41,15 @@ expected   = implied × launch_odds
 | Three-model ensemble (v4) | Global + pooled k=10 + piecewise, fixed equal thirds | **Dropped** — ×3.07/×2.14, loses fold |
 | Comps ablations (v4) | Loosen each cleaning rule one at a time | **Dropped** — no-badcat ×3.02/×2.72, no-ratio ×3.77/×1.84; the ratio window is doing real work |
 | Odds: chain effects (v4) | Single- vs multi-chain / Ethereum-first-chain on age-band odds | **Dropped** — each wins one test and loses the other (split) |
+| Huber robust curve (v5) | IRLS Huber (c=1.345, MAD scale) on the base curve | **Dropped** — ×2.88/×2.26, wins fold, loses time |
+| TVL × growth interaction (v5) | Residual regression on (logTVL − mean) × log(growth) | **Dropped** — ×2.97/×2.15, loses fold, wins time |
+| EB-pooled category offsets (v5) | Shrinkage k learned from the train set | **Dropped** — ×3.16/×2.40, loses both |
+| Category median mcap/TVL ratio (v5) | Prices the ratio, shrunk toward the global median (k=5) | **Dropped** — ×4.52/×4.39, loses both badly |
+| Age regimes, split at 2y (v5) | Separate full models under/over 2 years | **Dropped** — ×2.69/×2.23, best fold ever, but the time test ties **by construction** (no young comps in the pre-2024 train set); a tie is a loss |
+| Median-bias calibration (v5) | Predictions shifted by the training comps' median residual | **Dropped** — ×3.23/×2.12, loses fold, wins time |
+| Era regimes, <2022 vs 2022+ (v5) | Separate full models before/after 2022 | **Dropped** — ×3.23/×2.22, loses fold; proves the age-regime win is about age, not era |
+| Huber + interaction / Huber + age regimes (v5) | Both single-test winners together | **Dropped** — ×3.00/×2.19 and ×2.92/×2.26 |
+| Logistic launch odds, 7 variants (v5) | Logistic regression on age bands + logTVL + 7-day change + chain count (500 gradient steps, L2 λ=1) | **Dropped** — every variant wins the fold on Brier or log-loss and collapses on the time split (young bands never appear in pre-2024 training, so their weights decay to zero); the closest (with v3 band fallback) loses the time split by 0.004 Brier |
 
 ## Comps (the 90)
 

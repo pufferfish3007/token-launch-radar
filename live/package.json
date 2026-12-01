@@ -1,0 +1,1 @@
+{"dependencies":{},"description":"Skeleton backend live opsional untuk Token Launch Radar (DefiLlama + CoinGecko, stdlib only). Bukan bagian dari entry bounty.","engines":{"node":">=22"},"name":"token-launch-radar-live","private":true,"scripts":{"alerts":"node alerts.mjs --check","poll":"node poller.mjs","poll:once":"node poller.mjs --once"},"type":"module","version":"0.1.0"}

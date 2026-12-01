@@ -18,7 +18,7 @@ import { compPoints, V3_RULES, type RuleSet } from '../lib/comps.ts';
 import { buildModel, ensemblePredict, V3_SPEC, type ModelSpec } from '../lib/fit.ts';
 import { oddsFold, oddsTimeSplit, type OddsModel } from '../lib/odds.ts';
 import { beatsBase, evalModel, noisePredict, permutedPredict } from '../lib/validate.ts';
-import { ols } from '../lib/fit.ts';
+import { ols } from '../lib/regress.ts';
 import type { SnapProtocol } from '../lib/types.ts';
 import type { CompPoint } from '../lib/comps.ts';
 
@@ -153,4 +153,86 @@ for (const m of ['age075chain', 'age075top'] as OddsModel[]) {
   const t = oddsTimeSplit(m, snap.protocols, snap.as_of);
   const wins = f.brier < oddsBase.f.brier && t.brier < oddsBase.t.brier && f.logloss < oddsBase.f.logloss && t.logloss < oddsBase.t.logloss;
   console.log(`${m}: fold Brier ${fmt4(f.brier)} logloss ${fmt4(f.logloss)} | time Brier ${fmt4(t.brier)} logloss ${fmt4(t.logloss)} -> ${wins ? 'WINS all four' : 'does not win all four'}`);
+}
+
+// ---------------------------------------------------------------- v5
+// Pre-registered before any v5 number was seen: the same gate (win
+// BOTH held-out tests beyond a x0.01 tie band, or drop), the Huber
+// constants (c=1.345, 50 IRLS steps), the ratio shrinkage k=5, the
+// age-regime split at 2 years with a 15-comp minimum, the logistic
+// constants (500 gradient steps, lr 0.5, L2 lambda=1), and the
+// pre-registered degeneracy of the age-regime candidate on the time
+// split (its young regime is empty in the pre-2024 training set, so
+// it ties the time test by construction — see lib/candidates.ts).
+import { ratioBuild, ageRegimeBuild, eraRegimeBuild, calibratedBuild, evalLogistic, evalLogisticFallback, type LogisticOpts } from '../lib/candidates.ts';
+
+console.log('\n== v5 §7.1 Huber robust curve ==');
+{
+  const r = runValue('Huber robust base curve (c=1.345)', v3comps, specBuild({ ...V3_SPEC, robust: 'huber' }));
+  console.log(`    -> ${beatsBase(r.fold, r.time, base.fold, base.time) ? 'WINS both tests' : 'does not win both tests'}`);
+}
+
+console.log('\n== v5 §7.2 TVL x growth interaction ==');
+{
+  const r = runValue('TVL x growth interaction', v3comps, specBuild({ ...V3_SPEC, inter: true }));
+  console.log(`    -> ${beatsBase(r.fold, r.time, base.fold, base.time) ? 'WINS both tests' : 'does not win both tests'}`);
+}
+
+console.log('\n== v5 §7.3 empirical-Bayes pooled offsets ==');
+{
+  const r = runValue('pooled category offsets, EB shrinkage', v3comps, specBuild({ ...V3_SPEC, poolEB: true }));
+  console.log(`    -> ${beatsBase(r.fold, r.time, base.fold, base.time) ? 'WINS both tests' : 'does not win both tests'}`);
+}
+
+console.log('\n== v5 §7.4 category median mcap/TVL ratio ==');
+{
+  const r = runValue('category median ratio (shrunk k=5)', v3comps, (train) => ratioBuild(train, protos));
+  console.log(`    -> ${beatsBase(r.fold, r.time, base.fold, base.time) ? 'WINS both tests' : 'does not win both tests'}`);
+}
+
+console.log('\n== v5 §7.5 two age regimes (<2y vs 2y+) ==');
+{
+  const r = runValue('age regimes, split at 2y', v3comps, (train) => ageRegimeBuild(train, protos, snap.as_of));
+  console.log(`    -> ${beatsBase(r.fold, r.time, base.fold, base.time) ? 'WINS both tests' : 'does not win both tests'}`);
+}
+
+console.log('\n== v5 §7.7 median-bias calibration ==');
+{
+  const r = runValue('median-bias calibration', v3comps, (train) => calibratedBuild(train, protos, snap.as_of));
+  console.log(`    -> ${beatsBase(r.fold, r.time, base.fold, base.time) ? 'WINS both tests' : 'does not win both tests'}`);
+}
+
+console.log('\n== v5 §7.6 logistic launch odds (Brier / log-loss, lower is better) ==');
+for (const [label, opts] of [
+  ['bands only (sanity: logistic age bands)', { tvl: false, growth: false, chains: false }],
+  ['bands + logTVL', { tvl: true, growth: false, chains: false }],
+  ['bands + 7-day change', { tvl: false, growth: true, chains: false }],
+  ['bands + logTVL + 7-day change', { tvl: true, growth: true, chains: false }],
+  ['bands + logTVL + 7-day change + chain count', { tvl: true, growth: true, chains: true }],
+] as [string, LogisticOpts][]) {
+  const s = evalLogistic(opts, snap.protocols, snap.as_of);
+  const wins = s.brier < oddsBase.f.brier && s.brier_time < oddsBase.t.brier && s.logloss < oddsBase.f.logloss && s.logloss_time < oddsBase.t.logloss;
+  console.log(`${label.padEnd(44)} fold Brier ${fmt4(s.brier)} logloss ${fmt4(s.logloss)} | time Brier ${fmt4(s.brier_time)} logloss ${fmt4(s.logloss_time)} -> ${wins ? 'WINS all four' : 'does not win all four'}`);
+}
+
+console.log('\n== v5 follow-ups (added after the first v5 run — see lib/candidates.ts for why) ==');
+{
+  const r = runValue('listing-era regimes (listed <2022 vs 2022+)', v3comps, (train) => eraRegimeBuild(train, protos, snap.as_of));
+  console.log(`    -> ${beatsBase(r.fold, r.time, base.fold, base.time) ? 'WINS both tests' : 'does not win both tests'}`);
+}
+{
+  const r = runValue('Huber + TVL x growth interaction', v3comps, specBuild({ ...V3_SPEC, robust: 'huber', inter: true }));
+  console.log(`    -> ${beatsBase(r.fold, r.time, base.fold, base.time) ? 'WINS both tests' : 'does not win both tests'}`);
+}
+{
+  const r = runValue('Huber + age regimes', v3comps, (train) => ageRegimeBuild(train, protos, snap.as_of, { ...V3_SPEC, robust: 'huber' }));
+  console.log(`    -> ${beatsBase(r.fold, r.time, base.fold, base.time) ? 'WINS both tests' : 'does not win both tests'} (time test degenerate by construction, as for age regimes)`);
+}
+for (const [label, opts] of [
+  ['logistic bands + logTVL + 7-day change, v3 band fallback', { tvl: true, growth: true, chains: false }],
+  ['logistic bands + 7-day change, v3 band fallback', { tvl: false, growth: true, chains: false }],
+] as [string, LogisticOpts][]) {
+  const s = evalLogisticFallback(opts, snap.protocols, snap.as_of);
+  const wins = s.brier < oddsBase.f.brier && s.brier_time < oddsBase.t.brier && s.logloss < oddsBase.f.logloss && s.logloss_time < oddsBase.t.logloss;
+  console.log(`${label.padEnd(44)} fold Brier ${fmt4(s.brier)} logloss ${fmt4(s.logloss)} | time Brier ${fmt4(s.brier_time)} logloss ${fmt4(s.logloss_time)} -> ${wins ? 'WINS all four' : 'does not win all four'}`);
 }

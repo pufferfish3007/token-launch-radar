@@ -1,4 +1,4 @@
-# Data dictionary — Token Launch Radar v4
+# Data dictionary — Token Launch Radar v5
 
 ## The snapshot
 
@@ -56,11 +56,14 @@ its DefiLlama record does not carry.
 | `labels` | The 9 label definitions with rules and row counts |
 | `graph` | 198 nodes (x, y, radius, verdict, category) and 699 edges (top-4 neighbours) |
 | `flows` | 4 lanes, top-8 chains, 32 lane → chain links (TVL split equally across chains) |
-| `signals` | 20 outlier signals (12 growth, 8 TVL) with kind, detail and strength |
+| `hunt` | The hunter system (v5): Hunt Scores with components, top 5, top risks, the `changed` sentence, watchlist intel (reason, signals, trigger per row), launch candidates with distances and nearest comps, the separation check, THIN triggers, and the ranking check |
+| `signals` | 45 signals in ten kinds (see `docs/SIGNALS.md`) with kind, detail and strength |
 | `chains` | Top 20 chains: protocol/board counts, TVL, median odds, top FARM slugs |
 | `categories` | All 53 categories: protocol/board counts, TVL, median odds, comp count, top FARM slugs |
-| `gas_sensitivity` | FARM/THIN/SKIP at gas ×0.5, ×1, ×1.5 (see `docs/VALIDATION.md` §5.8) |
+| `gas_sensitivity` | FARM/THIN/SKIP at gas ×0.5, ×0.75, ×1, ×1.25, ×1.5 (see `docs/VALIDATION.md` §5.8) |
+| `gas_breakeven` | Per-FARM-row gas break-even: min/median/max multiplier and how many of 32 survive doubled gas (v5 §7.8) |
 | `v4_candidates`, `comps_tests` | Every v4 candidate and comps ablation with its two held-out numbers and decision |
+| `v5_candidates`, `v5_odds_tests` | Every v5 value candidate and logistic odds variant with its held-out numbers and decision |
 
 ## What the snapshot does not contain
 
